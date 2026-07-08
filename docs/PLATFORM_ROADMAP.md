@@ -67,22 +67,30 @@ block totals. No domains cross the wire.
   it touches a real network. Enrollment tokens and device tokens are bearer
   credentials — they cannot cross the wire in cleartext.
 
-### Next buildable milestones (in order)
-1. **Wire applied policy into the live pipeline** — the agent verifies + applies
-   a policy today via a `policy_applier` callback; connect that callback to the
-   real blocklist/rules so pushed `block_domains` take effect on the device.
-2. **TLS deployment guide** — Caddy/nginx in front; the plaintext-bind guard
-   already refuses insecure prod binds, so this is docs + a sample config.
-3. **Packaged installers** — MSI (WiX/Advanced Installer) + a hardened Windows
-   service definition; signed with an EV code-signing cert.
-4. **Update *apply* path** — staged, rollback-capable, re-verifies at apply.
-5. **Alerting** — webhook/email when a device goes offline or a threat spikes.
-6. **Per-tenant scoped operator logins** — today org scoping is by query/enroll
-   token; add real operator accounts scoped to their org(s).
+### The managed-protection loop now works end to end
+An operator can generate a signing key (`scripts/fleet_keygen.py`), push a
+signed block/allow policy (`scripts/fleet_push_policy.py`), and every online
+agent verifies it, enforces anti-rollback, and applies it to its **live
+blocklist** — a pushed domain is blocked on the device within one heartbeat,
+subdomains included, with explicit allow-overrides respected. Proven by
+`tests/test_policy.py` (live-enforcement section) and an end-to-end smoke test
+driving the real operator scripts against a live server. This is the core
+operational capability of a managed-protection platform, and it is real.
 
-**Done since first draft:** central signed policy push (#2 old), multi-tenant
-isolation (#3 old), and the plaintext-bind guard (part of #1 old) are built and
-tested — see the status table above.
+### Next buildable milestones (in order)
+1. **TLS deployment guide** — Caddy/nginx in front; the plaintext-bind guard
+   already refuses insecure prod binds, so this is docs + a sample config.
+2. **Packaged installers** — MSI (WiX/Advanced Installer) + a hardened Windows
+   service definition; signed with an EV code-signing cert.
+3. **Update *apply* path** — staged, rollback-capable, re-verifies at apply.
+4. **Alerting** — webhook/email when a device goes offline or a threat spikes.
+5. **Per-tenant scoped operator logins** — today org scoping is by query/enroll
+   token; add real operator accounts scoped to their org(s).
+6. **Policy → rules/firewall too** — extend the applier beyond the blocklist to
+   push allow/deny rules and IP ranges, not just domains.
+
+**Done:** central signed policy push, multi-tenant isolation, the plaintext-bind
+guard, AND live blocklist enforcement of pushed policy (the loop above).
 
 ---
 

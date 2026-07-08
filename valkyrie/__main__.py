@@ -851,12 +851,27 @@ def main() -> None:
             }
             return s
 
-        fleet_agent = FleetAgent(
-            server_url      = args.fleet_agent,
-            status_provider = _fleet_status,
-            console         = console,
-        )
         import os as _os
+
+        # Apply a verified, pushed policy to the LIVE blocklist so a central
+        # "block these domains" order actually enforces on this device. The
+        # agent has already verified the Ed25519 signature and anti-rollback
+        # before this runs; here we just enact it.
+        def _apply_policy(policy) -> None:
+            summary = blocklist.apply_policy(
+                policy.block_domains, policy.allow_domains, version=policy.version)
+            console.print(
+                f"[green]✓[/green] Applied fleet policy v{summary['version']} to blocklist: "
+                f"{summary['block']} blocked, {summary['allow']} allowed (live now)"
+            )
+
+        fleet_agent = FleetAgent(
+            server_url            = args.fleet_agent,
+            status_provider       = _fleet_status,
+            console               = console,
+            policy_public_key_hex = _os.environ.get("VALKYRIE_FLEET_POLICY_PUBKEY", ""),
+            policy_applier        = _apply_policy,
+        )
         enroll_tok = args.fleet_enroll_token or _os.environ.get(
             "VALKYRIE_FLEET_ENROLL_TOKEN", "")
         if fleet_agent.is_enrolled() or fleet_agent.enroll(enroll_tok):

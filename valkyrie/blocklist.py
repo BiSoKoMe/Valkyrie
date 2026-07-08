@@ -129,6 +129,14 @@ class BlocklistManager:
     def __init__(self) -> None:
         self._exact:    set[str] = set()
         self._wildcards: set[str] = set()   # stored without leading '*.'
+        # Runtime policy layer — set by a centrally-pushed fleet policy (see
+        # apply_policy). Kept SEPARATE from the seed/disk sets so a reload()
+        # from disk never wipes an applied policy, and so an allow entry can
+        # override a block. A policy is full desired-state, so apply_policy
+        # replaces (not merges) these.
+        self._policy_block: set[str] = set()   # block domain + all subdomains
+        self._policy_allow: set[str] = set()   # allow override (domain + subdomains)
+        self._policy_version: int = -1
         self._lock = threading.RLock()
 
     # ------------------------------------------------------------------
@@ -191,19 +199,59 @@ class BlocklistManager:
     # ------------------------------------------------------------------
 
     def is_blocked(self, domain: str) -> bool:
-        """Return True if domain matches any blocklist entry."""
+        """Return True if domain matches any blocklist entry.
+
+        Order: a pushed-policy ALLOW entry wins over everything (explicit
+        operator allow), then exact/wildcard seed+disk lists, then the
+        pushed-policy BLOCK set. Both policy sets match the domain itself and
+        any subdomain of it.
+        """
         d = domain.rstrip(".").lower()
+        parts = d.split(".")
+        parents = [".".join(parts[i:]) for i in range(len(parts))]  # d, then ancestors
         with self._lock:
+            # 1. Explicit allow override (operator said: never block this)
+            if self._policy_allow and any(p in self._policy_allow for p in parents):
+                return False
+            # 2. Seed + downloaded lists
             if d in self._exact:
                 return True
-            # Check wildcard parents: sub.tracker.com → tracker.com, com
-            parts = d.split(".")
-            for i in range(1, len(parts)):
-                parent = ".".join(parts[i:])
-                if parent in self._wildcards:
+            for p in parents[1:]:                       # wildcard = subdomains only
+                if p in self._wildcards:
                     return True
+            # 3. Centrally-pushed policy block (domain + all subdomains)
+            if self._policy_block and any(p in self._policy_block for p in parents):
+                return True
         return False
+
+    def apply_policy(self, block_domains, allow_domains, version: int = -1) -> dict:
+        """Apply a centrally-pushed protection policy to the LIVE blocklist so
+        it takes effect immediately for every subsequent DNS decision. A policy
+        is full desired-state: this replaces the previous policy sets rather
+        than merging. Returns a small summary for logging.
+
+        Only bare hostnames are accepted (defence in depth — the policy layer
+        already validates, but the enforcement point re-checks so nothing but a
+        hostname can ever enter the live sets)."""
+        def _clean(items) -> set[str]:
+            out = set()
+            for it in (items or []):
+                s = str(it).strip().rstrip(".").lower()
+                if s and "." in s and all(c.isalnum() or c in ".-_" for c in s):
+                    out.add(s)
+            return out
+
+        blk, alw = _clean(block_domains), _clean(allow_domains)
+        with self._lock:
+            self._policy_block   = blk
+            self._policy_allow   = alw
+            self._policy_version = version
+        return {"version": version, "block": len(blk), "allow": len(alw)}
+
+    def policy_version(self) -> int:
+        with self._lock:
+            return self._policy_version
 
     def count(self) -> int:
         with self._lock:
-            return len(self._exact | self._wildcards)
+            return len(self._exact | self._wildcards | self._policy_block)

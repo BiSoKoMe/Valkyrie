@@ -190,6 +190,41 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("agent refuses a tampered v4 bundle",
           agent.fetch_and_apply_policy() is False and applied == [2, 3])
 
+    # ── LIVE ENFORCEMENT: pushed policy actually blocks on the device ──────
+    # This is the whole point — verify the loop changes real DNS decisions,
+    # not just that a callback fired.
+    print("\n-- Live enforcement (policy -> real blocklist) -------")
+    from valkyrie.blocklist import BlocklistManager
+    bl = BlocklistManager()          # empty (no seed load needed)
+    check("domain not blocked before any policy", not bl.is_blocked("evil-tracker.example"))
+
+    enforce_agent = FleetAgent(
+        "http://unused", status_provider=lambda: {},
+        identity_path=Path(tmp) / "enforce_id.json",
+        policy_public_key_hex=pub_hex,
+        policy_applier=lambda p: bl.apply_policy(p.block_domains, p.allow_domains, p.version),
+    )
+    enforce_agent._device_id = a.device_id
+    enforce_agent._device_token = a.device_token
+    enforce_agent._post = lambda path, body, auth=None: ctl.get_policy_for_device(
+        body["device_id"], body["device_token"]) or _raise_404()
+
+    # Operator pushes a policy that blocks a tracker and allows one subdomain.
+    enforce_pol = sign_policy(Policy(
+        version=20,
+        block_domains=["evil-tracker.example", "ads.corp.example"],
+        allow_domains=["ok.evil-tracker.example"],
+    ), priv)
+    ctl.set_policy("acme", enforce_pol.to_dict())
+    check("agent applied enforcement policy", enforce_agent.fetch_and_apply_policy() is True)
+    check("pushed domain is now BLOCKED on the device", bl.is_blocked("evil-tracker.example"))
+    check("subdomain of pushed domain is blocked too", bl.is_blocked("cdn.evil-tracker.example"))
+    check("second pushed domain blocked", bl.is_blocked("ads.corp.example"))
+    check("explicit allow overrides the block (subdomain allowed)",
+          not bl.is_blocked("ok.evil-tracker.example"))
+    check("unrelated domain still not blocked", not bl.is_blocked("example.org"))
+    check("blocklist reports the applied policy version", bl.policy_version() == 20)
+
     for s in _stores:
         try:
             s.close()
