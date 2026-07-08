@@ -274,6 +274,15 @@ def main() -> None:
     parser.add_argument("--fleet-insecure-http", action="store_true",
                         help="Allow --fleet-server to bind a non-loopback host over plain "
                              "HTTP (only if TLS is terminated by a reverse proxy in front)")
+    parser.add_argument("--fleet-tls-auto", action="store_true",
+                        help="Serve the fleet control plane over HTTPS with an auto-generated "
+                             "self-signed cert (satisfies the cleartext-token guard directly)")
+    parser.add_argument("--fleet-tls-cert", type=str, default="",
+                        help="Path to a TLS cert PEM for --fleet-server (with --fleet-tls-key)")
+    parser.add_argument("--fleet-tls-key", type=str, default="",
+                        help="Path to a TLS key PEM for --fleet-server (with --fleet-tls-cert)")
+    parser.add_argument("--fleet-tls-hostname", type=str, default="localhost",
+                        help="Hostname/SAN for the auto-generated self-signed cert")
     args = parser.parse_args()
 
     console = Console()
@@ -306,6 +315,8 @@ def main() -> None:
                 policy_public_key_hex=_os.environ.get("VALKYRIE_FLEET_POLICY_PUBKEY", ""),
                 admin_token=_os.environ.get("VALKYRIE_FLEET_ADMIN_TOKEN", ""),
                 allow_insecure_http=args.fleet_insecure_http,
+                tls_cert=args.fleet_tls_cert, tls_key=args.fleet_tls_key,
+                tls_auto=args.fleet_tls_auto, tls_hostname=args.fleet_tls_hostname,
             )
         except SystemExit as exc:
             console.print(f"[red]{exc}[/red]")
