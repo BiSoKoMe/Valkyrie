@@ -125,6 +125,53 @@ try:
 except UpdateError:
     check("unverified manifest never reported available", True)
 
+# ── Staged apply (stage -> re-verify -> swap -> rollback) ────────────────────
+print("\n-- Staged apply + rollback ---------------------------")
+import tempfile, hashlib as _hl
+from valkyrie.updater import (
+    UpdateManifest as _UM, stage_update, apply_staged, rollback as _rollback,
+)
+
+with tempfile.TemporaryDirectory() as _tmp:
+    tmp = Path(_tmp)
+    payload = b"NEW VALKYRIE BUILD v0.4.0 bytes"
+    man2 = _UM(version="0.4.0", url="https://example/v0.4.0.bin",
+               sha256=_hl.sha256(payload).hexdigest())
+    sig2 = priv.sign(man2.canonical_bytes())
+
+    staged = stage_update(payload, man2, sig2, tmp / "staging", pub_hex)
+    check("stage writes a staged artifact", Path(staged.path).exists())
+
+    # staging refuses a bad signature
+    try:
+        stage_update(payload, man2, attacker.sign(man2.canonical_bytes()),
+                     tmp / "staging", pub_hex)
+        check("stage refuses wrong-key signature", False)
+    except UpdateError:
+        check("stage refuses wrong-key signature", True)
+
+    target = tmp / "install" / "valkyrie.bin"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"OLD BUILD v0.3.0")
+    res = apply_staged(staged, target, tmp / "backup")
+    check("apply installs the new artifact", res["ok"] and target.read_bytes() == payload)
+    check("apply kept a backup of the old file", Path(res["backup"]).exists())
+
+    # rollback restores the previous version
+    ok = _rollback(target, res["backup"])
+    check("rollback restores the previous build",
+          ok and target.read_bytes() == b"OLD BUILD v0.3.0")
+
+    # tamper the staged file at rest -> apply re-verify must catch it
+    target.write_bytes(payload)   # pretend already applied
+    staged2 = stage_update(payload, man2, sig2, tmp / "staging2", pub_hex)
+    Path(staged2.path).write_bytes(b"TAMPERED AT REST")
+    try:
+        apply_staged(staged2, tmp / "install" / "v2.bin", tmp / "backup2")
+        check("apply re-verifies staged hash and refuses tampered file", False)
+    except UpdateError:
+        check("apply re-verifies staged hash and refuses tampered file", True)
+
 # ── Summary ──────────────────────────────────────────────────────────────
 print(f"\n{'=' * 50}")
 print(f"  {PASS} passed  /  {FAIL} failed")

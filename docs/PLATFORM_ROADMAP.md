@@ -45,9 +45,17 @@ disclosed.
 | Central policy push (signed block/allow to fleet) | **Built + tested** | `valkyrie/fleet/policy.py` |
 | Per-client isolation / multi-tenancy | **Built + tested** | `fleet/controller.py`, `fleet/store.py` |
 | Plaintext-bind safety guard | **Built** | `fleet/server.py` |
-| Signed-update *apply* (download + install) | Intentionally not built | see below |
+| Live policy enforcement (pushed → blocked) | **Built + tested** | `valkyrie/blocklist.py`, `__main__.py` |
+| **EDR — process/file detection** | **Built + tested** | `valkyrie/edr.py` |
+| **Response actions (kill/isolate/quarantine)** | **Built + tested** | `valkyrie/response.py` |
+| **Signed response-command channel** | **Built + tested** | `fleet/commands.py`, controller/agent |
+| **Curated threat intel (scored, aged, corroborated)** | **Built + tested** | `valkyrie/intel_feed.py` |
+| **Signed-update *apply* (staged + rollback)** | **Built + tested** | `valkyrie/updater.py` |
+| **Alerting (offline/spike/tamper/EDR + webhook)** | **Built + tested** | `fleet/alerts.py` |
+| **Operator RBAC + audit trail** | **Built + tested** | `fleet/auth.py` |
+| **Automated TLS (self-signed + Caddyfile)** | **Built + tested** | `fleet/tls.py` |
+| Opt-in telemetry / event-log aggregation | **Built + tested (off by default)** | `fleet/*`, agent |
 | Packaged installers (MSI / pkg) | Not started | see below |
-| TLS/HTTPS reverse proxy in front of the server | Deployment step (guard enforces it) | see below |
 
 ### What's genuinely done now
 You can run `python -m valkyrie --fleet-server --fleet-enroll-token SECRET` on
@@ -56,16 +64,34 @@ one machine and `python -m valkyrie --web --fleet-agent http://server:8091
 + counts every 30s, and the console at `:8091` shows them online/offline with
 block totals. No domains cross the wire.
 
-### The deliberately-unbuilt dangerous parts
-- **Auto-*apply* of updates.** `updater.py` verifies a release is authentically
-  signed and intact, then stops. Actually running an installer is the single
-  highest-risk action in the product and must stay a gated, human-initiated
-  step until there's a hardened, tested apply path (staged rollout, rollback,
-  signature re-check at apply time). Verify-first is done; apply is not.
-- **Exposing the server without TLS.** The control plane speaks plain HTTP
-  today and MUST run behind a TLS-terminating reverse proxy (Caddy/nginx) before
-  it touches a real network. Enrollment tokens and device tokens are bearer
-  credentials — they cannot cross the wire in cleartext.
+### The full endpoint-security operation is now built
+Beyond the protect loop, the operational capabilities of an EDR/SOC platform
+now exist and are tested:
+- **EDR** (`edr.py`): process detection — masquerade (system name from a
+  non-system path), temp/download exec, offensive-tool names, spawn bursts.
+- **Response** (`response.py` + `fleet/commands.py`): kill / isolate / quarantine
+  delivered as **Ed25519-signed, anti-replay commands** the agent re-verifies
+  before executing (a protected-process denylist prevents self-bricking).
+- **Curated threat intel** (`intel_feed.py`): source-trust weighting, multi-source
+  corroboration, TTL aging — one scored `is_malicious()` decision.
+- **Signed-update apply** (`updater.py`): staged, re-verified at apply time,
+  backup + automatic rollback on failure. (Auto-apply is available but should
+  still be gated/human-initiated per deployment policy.)
+- **Alerting** (`fleet/alerts.py`): device-offline, threat-spike, tamper, and
+  forwarded EDR detections, with dedup/cooldown and console + webhook sinks.
+- **RBAC + audit** (`fleet/auth.py`): viewer/operator/admin roles scoped per
+  org; every privileged action is written to an append-only audit log.
+- **Automated TLS** (`fleet/tls.py`): `--fleet-tls-auto` mints a self-signed
+  cert (satisfying the cleartext guard directly), plus a production Caddyfile
+  generator for real Let's Encrypt certs.
+- **Opt-in telemetry**: event-level logs forward **only** when a device is
+  explicitly opted in (default off), field-whitelisted, capped, operator-gated
+  on read — closing the aggregation gap without breaking privacy-by-default.
+
+### Still deliberately gated
+- **Fully autonomous auto-update across a fleet.** The apply path is built and
+  tested, but rolling it out unattended to every device at once is a policy
+  decision (staged rollout, canaries) rather than a missing mechanism.
 
 ### The managed-protection loop now works end to end
 An operator can generate a signing key (`scripts/fleet_keygen.py`), push a

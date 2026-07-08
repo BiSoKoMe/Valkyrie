@@ -35,7 +35,8 @@ class FleetController:
     def __init__(self, store: FleetStore,
                  enroll_token: Union[str, dict, None] = None,
                  offline_after: float = 90.0,
-                 policy_public_key_hex: str = "") -> None:
+                 policy_public_key_hex: str = "",
+                 alert_manager=None) -> None:
         """enroll_token accepts either:
           - a single string (single-tenant; all devices land in org "")
           - a dict {token: org} for multi-tenant use, where the org a device
@@ -49,6 +50,7 @@ class FleetController:
         self._store         = store
         self._offline_after = offline_after
         self._policy_pubkey = policy_public_key_hex or ""
+        self._alerts        = alert_manager
         if isinstance(enroll_token, dict):
             self._enroll_tokens = {str(k): str(v) for k, v in enroll_token.items() if k}
         elif enroll_token:
@@ -114,6 +116,13 @@ class FleetController:
             "components": hb.components,
         }
         self._store.record_status(device_id, status, hb.agent_version)
+        if self._alerts is not None:
+            self._alerts.observe_heartbeat(device_id, hb.counts)
+            # A device reporting a failed integrity/tamper component is a
+            # critical alert regardless of counts.
+            if hb.components.get("tamper") is True or hb.components.get("integrity") is False:
+                self._alerts.raise_alert("tamper", "critical", device_id,
+                                         "device reported an integrity/tamper failure")
         # Reply carries the server's expectations so the agent can self-correct.
         return {
             "ok": True,
@@ -234,3 +243,43 @@ class FleetController:
 
     def command_history(self, device_id: str) -> list[dict]:
         return self._store.command_history(device_id)
+
+    # ------------------------------------------------------------------
+    # Opt-in telemetry (event-level logs)
+    # ------------------------------------------------------------------
+
+    def ingest_telemetry(self, device_id: str, device_token: str, events: list) -> dict:
+        """Agent-side: authenticate, then store forwarded event-level logs.
+        Only ever populated when the device operator opted the device in —
+        the server does not (and cannot) request telemetry a device won't send."""
+        self._authenticate(device_id, device_token)
+        n = self._store.add_telemetry(device_id, events or [])
+        return {"ok": True, "ingested": n}
+
+    def device_events(self, device_id: str, limit: int = 200) -> list[dict]:
+        return self._store.device_events(device_id, limit=limit)
+
+    # ------------------------------------------------------------------
+    # Alerts
+    # ------------------------------------------------------------------
+
+    def alerts(self, org: Optional[str] = None, limit: int = 100) -> list[dict]:
+        """Return recent alerts, first evaluating offline devices lazily so a
+        newly-gone-quiet device shows up without a separate timer."""
+        if self._alerts is None:
+            return []
+        self._alerts.evaluate_offline(self.list_devices(org=org))
+        return self._alerts.recent(limit=limit)
+
+    def report_detection(self, device_id: str, device_token: str, detection: dict) -> dict:
+        """Agent-side: forward a (high-severity) EDR detection to raise an
+        alert. Authenticated; a no-op if alerting isn't configured."""
+        self._authenticate(device_id, device_token)
+        if self._alerts is None:
+            return {"ok": True, "alerted": False}
+        sev = "critical" if detection.get("severity") == "high" else "warning"
+        msg = (f"EDR {detection.get('rule', 'detection')}: "
+               f"{detection.get('reason', '')} "
+               f"(pid {detection.get('pid')}, {detection.get('name', '')})")
+        a = self._alerts.raise_alert("edr_detection", sev, device_id, msg, detection)
+        return {"ok": True, "alerted": a is not None}

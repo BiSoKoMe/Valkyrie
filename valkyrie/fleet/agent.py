@@ -44,6 +44,8 @@ class FleetAgent:
         policy_public_key_hex: str = "",
         policy_applier: Optional[Callable[[object], None]] = None,
         response_executor=None,
+        telemetry_enabled: bool = False,
+        events_provider: Optional[Callable[[], list]] = None,
     ) -> None:
         self._server   = server_url.rstrip("/")
         self._provider = status_provider
@@ -60,6 +62,11 @@ class FleetAgent:
         # ResponseExecutor used to carry out signed operator commands
         # (kill/isolate/quarantine). Without one, command polling is skipped.
         self._response = response_executor
+        # Event-level telemetry forwarding is OFF by default — the privacy
+        # posture is "the server never sees domains unless this device is
+        # explicitly opted in." events_provider yields recent event dicts.
+        self._telemetry_enabled = bool(telemetry_enabled)
+        self._events_provider = events_provider
         self._executed_commands: set = set()   # ids already run (anti-replay)
         self._device_id: Optional[str]    = None
         self._device_token: Optional[str] = None
@@ -187,6 +194,33 @@ class FleetAgent:
                 pass
         return results
 
+    def forward_telemetry(self) -> int:
+        """Forward recent event-level logs to the control plane — ONLY when this
+        device is opted in. Returns the number of events sent (0 if disabled).
+        This is the single place domains can leave the device, and it is gated
+        behind telemetry_enabled which defaults to False."""
+        if (not self._telemetry_enabled or not self.is_enrolled()
+                or self._events_provider is None):
+            return 0
+        try:
+            events = self._events_provider() or []
+        except Exception:
+            return 0
+        if not events:
+            return 0
+        # Only forward the whitelisted fields — never the whole event object.
+        clean = [{"ts": e.get("ts", 0), "domain": e.get("domain", ""),
+                  "decision": e.get("decision", ""), "process": e.get("process", ""),
+                  "category": e.get("category", "")}
+                 for e in events if isinstance(e, dict)]
+        try:
+            self._post("/api/agent/telemetry",
+                       {"device_id": self._device_id, "device_token": self._device_token,
+                        "events": clean}, auth=None)
+            return len(clean)
+        except _HttpError:
+            return 0
+
     def start(self) -> None:
         """Start the background heartbeat loop (no-op if not enrolled)."""
         if not self.is_enrolled() or self._running:
@@ -208,6 +242,7 @@ class FleetAgent:
             self.send_heartbeat()
             self.fetch_and_apply_policy()
             self.poll_and_run_commands()
+            self.forward_telemetry()
             # Sleep in short slices so stop() is responsive.
             slept = 0.0
             while self._running and slept < self._interval:

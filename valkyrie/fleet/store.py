@@ -46,7 +46,38 @@ CREATE TABLE IF NOT EXISTS commands (
     reported_at   REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_cmd_device ON commands(device_id, status);
+CREATE TABLE IF NOT EXISTS operators (
+    name          TEXT PRIMARY KEY,
+    token_hash    TEXT NOT NULL,
+    role          TEXT NOT NULL,
+    orgs          TEXT NOT NULL DEFAULT '[]',
+    created_at    REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_op_hash ON operators(token_hash);
+CREATE TABLE IF NOT EXISTS audit (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts            REAL NOT NULL,
+    actor         TEXT NOT NULL,
+    action        TEXT NOT NULL,
+    target        TEXT NOT NULL DEFAULT '',
+    org           TEXT NOT NULL DEFAULT '',
+    detail        TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS telemetry (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id     TEXT NOT NULL,
+    ts            REAL NOT NULL,
+    domain        TEXT NOT NULL DEFAULT '',
+    decision      TEXT NOT NULL DEFAULT '',
+    process       TEXT NOT NULL DEFAULT '',
+    category      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_tel_device ON telemetry(device_id, id);
 """
+
+# Per-device cap on stored telemetry rows — opt-in event logs are bounded so a
+# chatty (or hostile) agent can't grow the DB without limit.
+_TELEMETRY_CAP = 5000
 
 
 class FleetStore:
@@ -198,6 +229,78 @@ class FleetStore:
             )
             self._conn.commit()
             return cur.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Operators (RBAC) + audit trail
+    # ------------------------------------------------------------------
+
+    def add_operator(self, name: str, token_hash: str, role: str, orgs_json: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO operators "
+                "(name, token_hash, role, orgs, created_at) VALUES (?,?,?,?,?)",
+                (name, token_hash, role, orgs_json, time.time()))
+            self._conn.commit()
+
+    def operator_by_hash(self, token_hash: str):
+        with self._lock:
+            return self._conn.execute(
+                "SELECT name, role, orgs FROM operators WHERE token_hash=?",
+                (token_hash,)).fetchone()
+
+    def remove_operator(self, name: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM operators WHERE name=?", (name,))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def add_audit(self, ts: float, actor: str, action: str,
+                  target: str, org: str, detail: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO audit (ts, actor, action, target, org, detail) "
+                "VALUES (?,?,?,?,?,?)",
+                (ts, actor, action, target, org, detail[:2000]))
+            self._conn.commit()
+
+    def audit_entries(self, limit: int = 100) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT ts, actor, action, target, org, detail "
+                "FROM audit ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------------
+    # Opt-in telemetry (event-level logs)
+    # ------------------------------------------------------------------
+
+    def add_telemetry(self, device_id: str, events: list) -> int:
+        n = 0
+        with self._lock:
+            for e in events or []:
+                if not isinstance(e, dict):
+                    continue
+                self._conn.execute(
+                    "INSERT INTO telemetry (device_id, ts, domain, decision, process, category) "
+                    "VALUES (?,?,?,?,?,?)",
+                    (device_id, float(e.get("ts", 0) or 0),
+                     str(e.get("domain", ""))[:255], str(e.get("decision", ""))[:32],
+                     str(e.get("process", ""))[:128], str(e.get("category", ""))[:64]))
+                n += 1
+            # enforce per-device cap: delete oldest beyond _TELEMETRY_CAP
+            self._conn.execute(
+                "DELETE FROM telemetry WHERE device_id=? AND id NOT IN "
+                "(SELECT id FROM telemetry WHERE device_id=? ORDER BY id DESC LIMIT ?)",
+                (device_id, device_id, _TELEMETRY_CAP))
+            self._conn.commit()
+        return n
+
+    def device_events(self, device_id: str, limit: int = 200) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT ts, domain, decision, process, category FROM telemetry "
+                "WHERE device_id=? ORDER BY id DESC LIMIT ?", (device_id, limit)).fetchall()
+        return [dict(r) for r in rows]
 
     def close(self) -> None:
         with self._lock:

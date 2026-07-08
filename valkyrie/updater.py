@@ -176,3 +176,95 @@ def check_update(current_version: str, manifest: UpdateManifest, signature: byte
 def _consteq(a: str, b: str) -> bool:
     import hmac
     return hmac.compare_digest(a, b)
+
+
+# ---------------------------------------------------------------------------
+# Staged apply (the safe half of actually installing an update)
+# ---------------------------------------------------------------------------
+
+@dataclass
+class StagedUpdate:
+    version: str
+    path: str          # staged artifact on disk
+    sha256: str        # expected hash (from the verified manifest)
+
+
+def stage_update(data: bytes, manifest: UpdateManifest, signature: bytes,
+                 staging_dir, public_key_hex: Optional[str] = None) -> StagedUpdate:
+    """Verify a downloaded artifact end-to-end, then write it to a staging dir.
+
+    Order matters and every step fails closed:
+      1. verify the manifest SIGNATURE (authentic),
+      2. verify the artifact HASH matches the manifest (intact),
+      3. only then write the bytes to staging.
+    Nothing is installed here — see apply_staged()."""
+    from pathlib import Path
+    verify_manifest(manifest, signature, public_key_hex)   # authentic
+    verify_artifact(data, manifest.sha256)                 # intact
+    staging = Path(staging_dir)
+    staging.mkdir(parents=True, exist_ok=True)
+    dest = staging / f"valkyrie-{manifest.version}.staged"
+    dest.write_bytes(data)
+    return StagedUpdate(version=manifest.version, path=str(dest), sha256=manifest.sha256)
+
+
+def apply_staged(staged: StagedUpdate, target, backup_dir) -> dict:
+    """Install a staged artifact over `target`, with backup + rollback.
+
+    Steps:
+      1. RE-VERIFY the staged file's hash at apply time (guards against
+         tampering-at-rest between stage and apply),
+      2. back up the current target (if any),
+      3. atomically move the staged file into place,
+      4. on ANY failure during the swap, restore the backup (rollback) so the
+         box is never left with a half-written binary.
+    Returns a result dict; raises UpdateError only if re-verification fails
+    (a corrupt staged file is never installed)."""
+    import shutil
+    from pathlib import Path
+
+    staged_path = Path(staged.path)
+    target = Path(target)
+    backup_dir = Path(backup_dir)
+    backup_dir.mkdir(parents=True, exist_ok=True)
+
+    if not staged_path.exists():
+        raise UpdateError(f"staged artifact missing: {staged_path}")
+    # 1. re-verify at apply time
+    verify_artifact(staged_path.read_bytes(), staged.sha256)
+
+    backup_path = backup_dir / (target.name + ".bak")
+    had_previous = target.exists()
+    if had_previous:
+        shutil.copy2(target, backup_path)
+
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(staged_path), str(target))
+    except Exception as exc:
+        # 4. rollback
+        if had_previous and backup_path.exists():
+            try:
+                shutil.copy2(backup_path, target)
+            except Exception:
+                pass
+        return {"ok": False, "applied": False, "rolled_back": had_previous,
+                "detail": f"apply failed: {exc}"}
+
+    return {"ok": True, "applied": True, "version": staged.version,
+            "backup": str(backup_path) if had_previous else "",
+            "rolled_back": False}
+
+
+def rollback(target, backup_path) -> bool:
+    """Manually restore a target from its backup. Returns True on success."""
+    import shutil
+    from pathlib import Path
+    target, backup_path = Path(target), Path(backup_path)
+    if not backup_path.exists():
+        return False
+    try:
+        shutil.copy2(backup_path, target)
+        return True
+    except Exception:
+        return False
