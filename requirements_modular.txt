@@ -4,7 +4,13 @@ psutil>=5.9.0
 rich>=13.0.0
 pyyaml>=6.0
 
-# Web dashboard (used by start_all.bat / start_valkyrie.bat daily flow)
+# Ed25519 signing/verification + WireGuard X25519 keygen. Required by:
+#   - multihop VPN key generation (valkyrie/multihop.py)
+#   - signed update verification (valkyrie/updater.py)
+#   - signed fleet policy push (valkyrie/fleet/policy.py)
+cryptography>=42.0.0
+
+# Web dashboard + fleet control plane (--web, --fleet-server, start_all.bat)
 fastapi>=0.110.0
 uvicorn>=0.29.0
 

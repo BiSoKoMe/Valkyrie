@@ -502,7 +502,10 @@ careful design); flagged below as the top recommended follow-up.
 - **#2 resolved: `_private_to_public` now fails loud.** The `os.urandom(32)`
   fallback is gone; a missing `cryptography` package now raises
   `RuntimeError` with an explicit message instead of returning a fake public
-  key. `cryptography` is already listed in `requirements.txt`, so the real
-  branch is unchanged — this only removes the silent-failure landmine.
+  key. `cryptography` is now declared in `requirements_modular.txt` (the
+  canonical dependency file for the modular package; it was previously missing
+  from both requirements files despite being needed here and by the fleet
+  policy / signed-update code) — so the real branch is a hard dependency and
+  this only removes the silent-failure landmine.
 - #3, #4, #5 remain open as documented (they need live network hardware or
   are cosmetic).
