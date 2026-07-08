@@ -13,6 +13,7 @@ import uuid
 from typing import Optional, Union
 
 from ..updater import UpdateError
+from .commands import SignedCommand, verify_signed_command
 from .policy import SignedPolicy, verify_signed_policy
 from .protocol import (
     AGENT_PROTOCOL_VERSION,
@@ -193,3 +194,43 @@ class FleetController:
             return json.loads(raw)
         except ValueError:
             return None
+
+    # ------------------------------------------------------------------
+    # Response command queue
+    # ------------------------------------------------------------------
+
+    def queue_command(self, device_id: str, bundle: dict) -> dict:
+        """Operator-side: queue a signed response command for a device. The
+        signature is verified against the pinned operator key BEFORE queuing,
+        so an unsigned/tampered command is never stored (and thus never
+        delivered). The device re-verifies before executing."""
+        if not self._policy_pubkey:
+            raise UpdateError("server has no operator public key configured — "
+                              "refusing to queue any command")
+        if self._store.token_hash_for(device_id) is None:
+            raise UpdateError("unknown device")
+        sc = SignedCommand.from_dict(bundle)
+        verify_signed_command(sc, self._policy_pubkey)   # raises if bad
+        self._store.queue_command(sc.command.id, device_id, json.dumps(sc.to_dict()))
+        return {"ok": True, "command_id": sc.command.id, "action": sc.command.action}
+
+    def get_commands_for_device(self, device_id: str, device_token: str) -> list[dict]:
+        """Agent-side: authenticate, return pending signed command bundles."""
+        self._authenticate(device_id, device_token)
+        out = []
+        for row in self._store.pending_commands(device_id):
+            try:
+                out.append(json.loads(row["bundle"]))
+            except ValueError:
+                continue
+        return out
+
+    def report_command_result(self, device_id: str, device_token: str,
+                              command_id: str, result: dict) -> dict:
+        """Agent-side: authenticate, record a command's execution result."""
+        self._authenticate(device_id, device_token)
+        ok = self._store.complete_command(command_id, device_id, json.dumps(result or {}))
+        return {"ok": ok}
+
+    def command_history(self, device_id: str) -> list[dict]:
+        return self._store.command_history(device_id)

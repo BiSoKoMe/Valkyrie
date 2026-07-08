@@ -27,6 +27,7 @@ from ..config import (
     FLEET_HEARTBEAT_INTERVAL,
 )
 from ..updater import UpdateError
+from .commands import SignedCommand, verify_signed_command
 from .policy import SignedPolicy, verify_signed_policy
 from .protocol import EnrollmentRequest, Heartbeat
 
@@ -42,6 +43,7 @@ class FleetAgent:
         console=None,
         policy_public_key_hex: str = "",
         policy_applier: Optional[Callable[[object], None]] = None,
+        response_executor=None,
     ) -> None:
         self._server   = server_url.rstrip("/")
         self._provider = status_provider
@@ -55,6 +57,10 @@ class FleetAgent:
         # the agent simply never applies policy.
         self._policy_pubkey  = policy_public_key_hex or ""
         self._policy_applier = policy_applier
+        # ResponseExecutor used to carry out signed operator commands
+        # (kill/isolate/quarantine). Without one, command polling is skipped.
+        self._response = response_executor
+        self._executed_commands: set = set()   # ids already run (anti-replay)
         self._device_id: Optional[str]    = None
         self._device_token: Optional[str] = None
         self._applied_policy_version: int = -1
@@ -143,6 +149,44 @@ class FleetAgent:
                     f"({len(policy.block_domains)} block, {len(policy.allow_domains)} allow)")
         return True
 
+    def poll_and_run_commands(self) -> list:
+        """Pull pending operator commands, verify each signature, skip any id
+        already executed (anti-replay), run via the ResponseExecutor, and
+        report the result back. Returns the results run this cycle."""
+        if (not self.is_enrolled() or not self._policy_pubkey
+                or self._response is None):
+            return []
+        payload = {"device_id": self._device_id, "device_token": self._device_token}
+        try:
+            bundles = self._post("/api/agent/commands", payload, auth=None)
+        except _HttpError:
+            return []
+        if not isinstance(bundles, list):
+            return []
+        results = []
+        for raw in bundles:
+            try:
+                sc = SignedCommand.from_dict(raw)
+                cmd = verify_signed_command(sc, self._policy_pubkey)  # raises if bad
+            except UpdateError as exc:
+                self._print(f"[red]Fleet: refusing unverified command:[/red] {exc}")
+                continue
+            if cmd.id in self._executed_commands:
+                continue
+            result = self._response.execute(cmd.action, cmd.params)
+            self._executed_commands.add(cmd.id)
+            results.append(result)
+            self._print(f"[cyan]Fleet command[/cyan] {cmd.action} -> "
+                        f"{'ok' if result.get('ok') else 'failed'}")
+            try:
+                self._post("/api/agent/command-result",
+                           {"device_id": self._device_id,
+                            "device_token": self._device_token,
+                            "command_id": cmd.id, "result": result}, auth=None)
+            except _HttpError:
+                pass
+        return results
+
     def start(self) -> None:
         """Start the background heartbeat loop (no-op if not enrolled)."""
         if not self.is_enrolled() or self._running:
@@ -163,6 +207,7 @@ class FleetAgent:
         while self._running:
             self.send_heartbeat()
             self.fetch_and_apply_policy()
+            self.poll_and_run_commands()
             # Sleep in short slices so stop() is responsive.
             slept = 0.0
             while self._running and slept < self._interval:

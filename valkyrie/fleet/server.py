@@ -106,6 +106,37 @@ def create_fleet_app(controller: FleetController, admin_token: str = ""):
             return JSONResponse({"error": str(exc)}, status_code=400)
         return result
 
+    @app.post("/api/agent/commands")
+    async def agent_commands(request: Request):
+        body = await _json(request)
+        try:
+            return controller.get_commands_for_device(
+                str(body.get("device_id", "")), str(body.get("device_token", "")))
+        except AuthError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=401)
+
+    @app.post("/api/agent/command-result")
+    async def agent_command_result(request: Request):
+        body = await _json(request)
+        try:
+            return controller.report_command_result(
+                str(body.get("device_id", "")), str(body.get("device_token", "")),
+                str(body.get("command_id", "")), body.get("result") or {})
+        except AuthError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=401)
+
+    @app.post("/api/command")
+    async def queue_command(request: Request):
+        # Operator-only: queue a signed response command for a device.
+        if not admin_token or not tokens_equal(_bearer(request), admin_token):
+            return JSONResponse({"error": "admin token required"}, status_code=403)
+        body = await _json(request)
+        try:
+            return controller.queue_command(
+                str(body.get("device_id", "")), body.get("bundle") or {})
+        except UpdateError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
     @app.get("/api/fleet")
     async def fleet(org: Optional[str] = None):
         return {

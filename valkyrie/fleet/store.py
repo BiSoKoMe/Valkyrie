@@ -36,6 +36,16 @@ CREATE TABLE IF NOT EXISTS policies (
     bundle        TEXT NOT NULL,
     updated_at    REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS commands (
+    command_id    TEXT PRIMARY KEY,
+    device_id     TEXT NOT NULL,
+    bundle        TEXT NOT NULL,
+    queued_at     REAL NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'pending',   -- pending | done
+    result        TEXT NOT NULL DEFAULT '{}',
+    reported_at   REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_cmd_device ON commands(device_id, status);
 """
 
 
@@ -132,6 +142,54 @@ class FleetStore:
             row = self._conn.execute(
                 "SELECT bundle FROM policies WHERE org=?", (org,)).fetchone()
         return row["bundle"] if row else None
+
+    # ------------------------------------------------------------------
+    # Response command queue
+    # ------------------------------------------------------------------
+
+    def queue_command(self, command_id: str, device_id: str, bundle_json: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO commands "
+                "(command_id, device_id, bundle, queued_at, status, result, reported_at) "
+                "VALUES (?,?,?,?, 'pending', '{}', 0)",
+                (command_id, device_id, bundle_json, time.time()),
+            )
+            self._conn.commit()
+
+    def pending_commands(self, device_id: str) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT command_id, bundle FROM commands "
+                "WHERE device_id=? AND status='pending' ORDER BY queued_at",
+                (device_id,)).fetchall()
+        return [{"command_id": r["command_id"], "bundle": r["bundle"]} for r in rows]
+
+    def complete_command(self, command_id: str, device_id: str, result_json: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE commands SET status='done', result=?, reported_at=? "
+                "WHERE command_id=? AND device_id=?",
+                (result_json[:10000], time.time(), command_id, device_id))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def command_history(self, device_id: str) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT command_id, status, result, queued_at, reported_at "
+                "FROM commands WHERE device_id=? ORDER BY queued_at DESC LIMIT 100",
+                (device_id,)).fetchall()
+        out = []
+        for r in rows:
+            try:
+                result = json.loads(r["result"])
+            except (ValueError, TypeError):
+                result = {}
+            out.append({"command_id": r["command_id"], "status": r["status"],
+                        "result": result, "queued_at": r["queued_at"],
+                        "reported_at": r["reported_at"]})
+        return out
 
     def remove_device(self, device_id: str) -> bool:
         with self._lock:
