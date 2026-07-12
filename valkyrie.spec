@@ -56,6 +56,20 @@ datas += _uv_datas
 binaries += _uv_binaries
 hiddenimports += _uv_hidden
 
+# WebSocket support for the dashboard's live event stream (/ws). uvicorn loads
+# its websockets implementation dynamically, so without collecting the
+# 'websockets' package AND naming the impl modules, the frozen exe serves HTTP
+# fine but the /ws upgrade fails and the dashboard shows "Reconnecting…".
+_ws_datas, _ws_binaries, _ws_hidden = collect_all("websockets")
+datas += _ws_datas
+binaries += _ws_binaries
+hiddenimports += _ws_hidden
+hiddenimports += [
+    "uvicorn.protocols.websockets.websockets_impl",
+    "uvicorn.protocols.websockets.wsproto_impl",
+    "uvicorn.protocols.websockets.auto",
+]
+
 # Optional runtime extras — bundle them only if they're installed in the build
 # environment, so the offline paths still work when they're absent.
 for _opt in ("anthropic", "cryptography", "h11", "httptools", "websockets", "click"):

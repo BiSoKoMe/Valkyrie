@@ -7,6 +7,9 @@ pyyaml>=6.0
 # Web dashboard (used by start_all.bat / start_valkyrie.bat daily flow)
 fastapi>=0.110.0
 uvicorn>=0.29.0
+# WebSocket support for uvicorn — required for the dashboard's live event
+# stream (/ws). Without it the dashboard loads but shows "Reconnecting…".
+websockets>=12.0
 
 # Optional - domain age scoring (WHOIS)
 # python-whois>=0.8.0
