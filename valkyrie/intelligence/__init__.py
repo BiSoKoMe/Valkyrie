@@ -22,6 +22,7 @@ import time
 from typing import Optional
 
 from .anomaly import AnomalyDetector
+from .app_trust import AppTrustEngine
 from .baseline import BaselineLearner
 from .classifier import ThreatClassifier
 from .cooccurrence import CoOccurrenceTracker
@@ -31,6 +32,7 @@ from .threat_graph import ThreatGraph
 
 __all__ = [
     "AnomalyDetector",
+    "AppTrustEngine",
     "BaselineLearner",
     "CoOccurrenceTracker",
     "Intelligence",
@@ -63,6 +65,10 @@ class Intelligence:
             behavioral   = behavioral,
             cooccurrence = self.cooc,
         )
+        # Zero-trust per-application reputation. Observes the committed DNS
+        # decision stream (adds no new sensing) and scores each application so
+        # the pipeline can be more restrictive toward apps with no earned trust.
+        self.app_trust = AppTrustEngine(store)
         self._lock = threading.RLock()
         self._last_anomaly: dict = {}
 
@@ -74,6 +80,7 @@ class Intelligence:
         self.baseline.start()
         self.graph.start()
         self.memory.start()
+        self.app_trust.start()
         self.print_signal_health()
 
     # ------------------------------------------------------------------
@@ -112,6 +119,8 @@ class Intelligence:
                      "active": True,
                      "note": f"FLAG-ONLY; needs >= {COOC_MIN_ANCHORS} distinct anchors "
                              f"(temporal — 0 on first contact / single-shot)"})
+        for s in self.app_trust.signal_health():
+            rows.append({"engine": "app_trust", **s})
         return rows
 
     def print_signal_health(self) -> None:
@@ -127,6 +136,7 @@ class Intelligence:
 
     def stop(self) -> None:
         self.baseline.stop()
+        self.app_trust.stop()
 
     # ------------------------------------------------------------------
     # Pipeline hooks (called from the DNS decision path)
@@ -186,6 +196,36 @@ class Intelligence:
             pass
 
     # ------------------------------------------------------------------
+    # Application trust (zero-trust reputation) — query surface
+    # ------------------------------------------------------------------
+
+    def app_trust_tier(self, process: str) -> str:
+        """Trust tier for an application: untrusted / observing / trusted.
+
+        Never raises; on any error returns 'untrusted' — the safe, aggressive
+        default (assume unknown software is suspicious until proven otherwise).
+        """
+        try:
+            return self.app_trust.tier(process)
+        except Exception:
+            return "untrusted"
+
+    def app_trust_assess(self, process: str) -> dict:
+        """Full trust assessment for one application.  Never raises."""
+        try:
+            return self.app_trust.assess(process)
+        except Exception:
+            return {"app": (process or "").lower(), "tier": "untrusted",
+                    "trust": 0.0, "allowed": 0, "flagged": 0, "blocked": 0}
+
+    def app_trust_report(self, limit: int = 100) -> list[dict]:
+        """All tracked applications, least-trusted-first.  Never raises."""
+        try:
+            return self.app_trust.report(limit)
+        except Exception:
+            return []
+
+    # ------------------------------------------------------------------
     # Introspection (CLI flags + dashboard)
     # ------------------------------------------------------------------
 
@@ -206,7 +246,14 @@ class Intelligence:
             "graph_threats":      self.graph.count(),
             "db_size_bytes":      mem["db_size_bytes"],
             "last_anomaly":       last,
+            "app_trust":          self._app_trust_summary(),
         }
+
+    def _app_trust_summary(self) -> dict:
+        try:
+            return self.app_trust.summary()
+        except Exception:
+            return {"tracked": 0, "tiers": {}, "top_concern": []}
 
     def export(self) -> dict:
         data = self.memory.export_intelligence()

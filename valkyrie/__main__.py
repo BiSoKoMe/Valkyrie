@@ -379,6 +379,19 @@ def main() -> None:
                 console.print(f"  Safe patterns    : {st['safe_patterns']:,}")
                 console.print(f"  Processes profiled: {st['baseline_processes']:,}")
                 console.print(f"  Baseline pairs   : {st['baseline_pairs']:,}")
+                at = st.get("app_trust") or {}
+                tiers = at.get("tiers") or {}
+                console.print(
+                    f"  App trust        : {at.get('tracked', 0):,} apps "
+                    f"(untrusted {tiers.get('untrusted', 0)}, "
+                    f"observing {tiers.get('observing', 0)}, "
+                    f"trusted {tiers.get('trusted', 0)})"
+                )
+                for c in at.get("top_concern", [])[:3]:
+                    console.print(
+                        f"      ⚠ {c['app']} — {c['tier']} (trust {c['trust']}, "
+                        f"flagged {c['flagged']}, blocked {c['blocked']})"
+                    )
                 if st["last_anomaly"]:
                     la = st["last_anomaly"]
                     console.print(f"  Last anomaly     : {la['domain']} ({la['decision']}, {la['score']})")
