@@ -418,6 +418,37 @@ INTEL_GOOD_AFTER_ALLOWS = 5       # clean allows before a domain is remembered g
 SELF_HEAL_INTERVAL      = 30      # seconds between component health checks
 
 # ---------------------------------------------------------------------------
+# Application trust (zero-trust per-application reputation)
+# ---------------------------------------------------------------------------
+# A coherence layer over the signals Valkyrie already produces: every
+# application starts UNTRUSTED and earns trust only by demonstrating sustained,
+# clean behaviour over time, while a single adverse event (a block, a flag)
+# sharply reduces it. Trust is derived purely from the existing local DNS-decision
+# stream — it collects no new data and sends nothing off the machine.
+#
+# The scoring is deliberately ASYMMETRIC (earn slow, lose fast): reaching the
+# "trusted" tier needs dozens of clean events AND real observation time, but one
+# block roughly halves the score. This is the concrete implementation of the
+# mission's "policies become more restrictive when behaviour changes".
+APP_TRUST_ENABLED       = True    # run the engine (observe + score; no enforcement)
+# Enforcement is OPT-IN and OFF by default so the committed behaviour is
+# unchanged. When True, the DNS pipeline escalates an already-'flagged' verdict
+# to 'blocked' for an UNTRUSTED application only — it never turns an 'allowed'
+# decision into a block, so it cannot break working software.
+APP_TRUST_ENFORCE       = False
+APP_TRUST_ALLOW_REWARD  = 0.02    # diminishing trust gain per clean allowed event
+APP_TRUST_FLAG_PENALTY  = 0.15    # trust lost per flagged event
+APP_TRUST_BLOCK_PENALTY = 0.50    # trust lost per blocked/behavioral event (craters)
+APP_TRUST_OBSERVING_SCORE = 0.30  # score at/above which an app leaves "untrusted"
+APP_TRUST_TRUSTED_SCORE   = 0.70  # score at/above which an app may become "trusted"
+# Age gate: an app cannot reach the "trusted" tier — however high its score —
+# until it has been observed for at least this long. A burst of clean lookups in
+# one minute must not fast-track trust; trust is "earned through observation".
+APP_TRUST_MIN_TRUST_AGE_SECONDS = 86_400   # 24h
+APP_TRUST_FLUSH_INTERVAL = 30     # seconds between SQLite flushes of trust state
+APP_TRUST_MAX_TRACKED_DOMAINS = 1024  # per-app session domain set cap (breadth metric)
+
+# ---------------------------------------------------------------------------
 # EDR layer (detection -> incident -> response, on top of the existing sensors)
 # ---------------------------------------------------------------------------
 # The EDR layer subscribes to the live DNS-decision stream, runs detection
