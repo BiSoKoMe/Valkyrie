@@ -94,6 +94,15 @@ class Store:
         # Live-event fan-out (EDR engine, web dashboard) runs over the shared
         # EventBus primitive instead of a hand-rolled subscriber list.
         self._bus = EventBus("store")
+        # RAM (zero-log) mode uses a shared-cache in-memory database
+        # ("file::memory:?cache=shared"), which is DESTROYED the instant its last
+        # connection closes. We hold one connection open for the store's whole
+        # lifetime so the schema and data created in start() survive until the
+        # writer thread and readers connect. Without it there is a race where the
+        # in-memory DB is dropped between _init_schema() and the writer opening
+        # its own connection -> "no such table: events" (seen only under CI
+        # timing, not locally).
+        self._keepalive: Optional[sqlite3.Connection] = None
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -101,6 +110,10 @@ class Store:
 
     def start(self) -> None:
         """Initialise schema and start background writer."""
+        if self._ram_uri and self._keepalive is None:
+            # Pin the shared in-memory DB alive before creating the schema.
+            self._keepalive = sqlite3.connect(
+                self._ram_uri, uri=True, check_same_thread=False)
         self._init_schema()
         self._writer_thread.start()
 
@@ -108,6 +121,14 @@ class Store:
         """Drain the queue and shut down cleanly."""
         self._queue.put(None)           # sentinel
         self._writer_thread.join(timeout=5)
+        # Release the RAM keep-alive last, so the in-memory DB stays valid for
+        # any final flush/reads during shutdown, then is dropped as intended.
+        if self._keepalive is not None:
+            try:
+                self._keepalive.close()
+            except Exception:
+                pass
+            self._keepalive = None
 
     # ------------------------------------------------------------------
     # Public write API (non-blocking)
