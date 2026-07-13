@@ -265,6 +265,9 @@ def main() -> None:
                         help="Enable endpoint process telemetry: observe process "
                              "starts and feed behavioral detections (LOLBins, "
                              "Office-spawns-shell, temp-dir execution) into the EDR layer")
+    parser.add_argument("--check-update", action="store_true",
+                        help="Check the signed update channel for a newer release, "
+                             "verify and stage it, then exit (never auto-applies)")
     parser.add_argument("--incidents", action="store_true",
                         help="Print current EDR incidents and exit")
     parser.add_argument("--hunt", type=str, default="", metavar="HUNT",
@@ -308,6 +311,37 @@ def main() -> None:
             f"[cyan]config:[/cyan] {_ov.key} = {_ov.value!r} "
             f"[dim](from {_ov.source})[/dim]"
         )
+
+    # ------------------------------------------------------------------
+    # Early-exit: check the update channel (verify + stage; never auto-apply)
+    # ------------------------------------------------------------------
+    if args.check_update:
+        from . import __version__
+        from . import updater as _upd
+        from .config import UPDATE_CHANNEL_URL, DATA_DIR
+        key = _upd.RELEASE_PUBLIC_KEY_HEX
+        if not UPDATE_CHANNEL_URL or not key:
+            console.print(
+                "[yellow]Auto-update is not configured[/yellow] — no release "
+                "channel URL and/or signing key is set, so there is nothing to "
+                "check. (This is the safe default; a signed channel must be "
+                "configured before updates can be trusted.)")
+            return
+        from .app_updater import AppUpdater
+        up = AppUpdater(__version__, UPDATE_CHANNEL_URL, key, DATA_DIR / "updater")
+        try:
+            st = up.run_once(auto_apply=False)
+        except Exception as exc:   # noqa: BLE001
+            console.print(f"[red]Update check failed:[/red] {exc}")
+            return
+        if st.get("update_available"):
+            console.print(
+                f"[green]Update available:[/green] v{st['version']} — verified "
+                f"and staged at [cyan]{st.get('staged')}[/cyan]. Run that "
+                f"installer to upgrade.")
+        else:
+            console.print(f"[green]Valkyrie is up to date[/green] (v{__version__}).")
+        return
 
     # ------------------------------------------------------------------
     # Early-exit: WireGuard config generator

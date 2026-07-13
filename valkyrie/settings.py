@@ -124,6 +124,7 @@ SPECS: list[Spec] = [
     # ── Updaters / caches ────────────────────────────────────────────────
     Spec("BLOCKLIST_MAX_AGE_DAYS", "int", "Refresh domain blocklist after this many days", minv=0, maxv=365),
     Spec("FIREWALL_MAX_AGE_DAYS", "int", "Refresh IP blocklist after this many days", minv=0, maxv=365),
+    Spec("UPDATE_CHANNEL_URL", "str", "URL serving the signed update manifest (empty = disabled)"),
     # ── Store tuning ─────────────────────────────────────────────────────
     Spec("STORE_QUEUE_SIZE", "int", "Async event write-queue depth", minv=100, maxv=10_000_000),
     Spec("STORE_FLUSH_EVERY", "int", "Rows to batch before a DB commit", minv=1, maxv=100_000),

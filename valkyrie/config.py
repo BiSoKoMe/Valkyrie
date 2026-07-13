@@ -89,6 +89,15 @@ BLOCKLIST_SOURCES = [
 BLOCKLIST_MAX_AGE_DAYS = 7
 
 # ---------------------------------------------------------------------------
+# Application auto-update channel
+# ---------------------------------------------------------------------------
+# URL of the directory that serves manifest.json + manifest.sig (+ the signed
+# installer). Empty by default -> auto-update is disabled until a real, signed
+# release channel is configured. Verification uses updater.RELEASE_PUBLIC_KEY_HEX.
+# Overridable via VALKYRIE_UPDATE_CHANNEL_URL (env) or the config file.
+UPDATE_CHANNEL_URL = ""
+
+# ---------------------------------------------------------------------------
 # Behavioral heuristics
 # ---------------------------------------------------------------------------
 ENTROPY_THRESHOLD      = 3.5    # Shannon entropy above this → suspicious
