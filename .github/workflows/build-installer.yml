@@ -1,0 +1,59 @@
+name: Build ValkyrieSetup.exe (Windows installer)
+
+# Builds the professional Windows installer end to end on a real Windows runner:
+# PyInstaller onedir (Valkyrie.exe + ValkyrieService.exe) -> Inno Setup ->
+# dist\ValkyrieSetup.exe, then uploads it. PyInstaller cannot cross-compile, so
+# this MUST run on windows-latest.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+    paths:
+      - "valkyrie/**"
+      - "run_app.py"
+      - "run_service.py"
+      - "packaging/**"
+      - "installer/**"
+      - "build_installer.ps1"
+      - "requirements_modular.txt"
+      - ".github/workflows/build-installer.yml"
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build installer (one command)
+        shell: pwsh
+        run: .\build_installer.ps1
+
+      - name: Verify outputs
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist\ValkyrieSetup.exe")) { throw "ValkyrieSetup.exe missing" }
+          Get-Item dist\ValkyrieSetup.exe | Format-List Name, Length, LastWriteTime
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ValkyrieSetup
+          path: dist/ValkyrieSetup.exe
+          if-no-files-found: error
+
+      - name: Attach installer to release (tag builds only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/ValkyrieSetup.exe
