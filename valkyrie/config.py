@@ -12,20 +12,22 @@ from pathlib import Path
 # persist across runs — while read-only bundled assets are read from the
 # bundle dir. When running from source, both are the repo root, exactly as
 # before, so nothing changes for the normal `python -m valkyrie` flow.
-if getattr(sys, "frozen", False):
-    BASE_DIR   = Path(sys.executable).resolve().parent            # next to the .exe
-    BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR))         # bundled assets
-else:
-    BASE_DIR   = Path(__file__).resolve().parent.parent
-    BUNDLE_DIR = BASE_DIR
+# Directory resolution lives in valkyrie/paths.py so a packaged install writes
+# its state to standard OS locations (e.g. %PROGRAMDATA%\Valkyrie) instead of the
+# read-only Program Files directory, while a source checkout keeps the exact
+# historical repo-tree layout (so dev + tests are unchanged).
+from . import paths as _paths   # noqa: E402
 
-DATA_DIR = BASE_DIR / "data"
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+BASE_DIR   = _paths.source_base()    # repo root (source) / exe dir (frozen)
+BUNDLE_DIR = _paths.bundle_dir()     # read-only bundled assets (web UI, seed data)
+DATA_DIR   = _paths.data_dir()       # writable state (db, learned intel, tokens)
+LOG_DIR    = _paths.log_dir()        # log files
+CONFIG_DIR = _paths.config_dir()     # user-editable config (rules)
 
 DB_PATH        = DATA_DIR / "valkyrie.db"
 BLOCKLIST_PATH = DATA_DIR / "blocklist.txt"
-RULES_PATH     = BASE_DIR / "valkyrie_rules.yaml"
-LOG_PATH       = DATA_DIR / "valkyrie.log"
+RULES_PATH     = CONFIG_DIR / "valkyrie_rules.yaml"
+LOG_PATH       = LOG_DIR / "valkyrie.log"
 
 # ---------------------------------------------------------------------------
 # Fleet control plane (multi-device management)
