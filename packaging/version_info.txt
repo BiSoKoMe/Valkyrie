@@ -1,0 +1,37 @@
+# PyInstaller Windows version resource for Valkyrie.
+# Embeds CompanyName / ProductName / versions into Valkyrie.exe and
+# ValkyrieService.exe so they show real metadata in Explorer's Details tab,
+# UAC prompts, and Add/Remove Programs — a baseline expectation of professional
+# software. Keep the numeric tuples in sync with valkyrie/__init__.py __version__.
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=(0, 2, 0, 0),
+    prodvers=(0, 2, 0, 0),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo(
+      [
+        StringTable(
+          '040904B0',
+          [
+            StringStruct('CompanyName', 'Valkyrie Project'),
+            StringStruct('FileDescription', 'Valkyrie — Privacy & Security Agent'),
+            StringStruct('FileVersion', '0.2.0.0'),
+            StringStruct('InternalName', 'Valkyrie'),
+            StringStruct('LegalCopyright', 'Copyright (c) Valkyrie Project'),
+            StringStruct('OriginalFilename', 'Valkyrie.exe'),
+            StringStruct('ProductName', 'Valkyrie'),
+            StringStruct('ProductVersion', '0.2.0.0')
+          ]
+        )
+      ]
+    ),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+  ]
+)
