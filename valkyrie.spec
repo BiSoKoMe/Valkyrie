@@ -1,14 +1,18 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller build spec for Valkyrie → a single valkyrie.exe.
+"""PyInstaller build spec for Valkyrie → a single Valkyrie.exe.
 
-Bundles the whole application, including the new EDR / security-operations
-layer, the web dashboard, and the EDR console. Build it on Windows with:
+Bundles the WHOLE application into one executable: DNS sinkhole, firewall,
+intelligence + application-trust, the EDR / security-operations layer, endpoint
+telemetry, the web dashboard, and the EDR console. Build it on Windows with:
 
     build_exe.bat            (or: pyinstaller --clean --noconfirm valkyrie.spec)
 
-The result is dist/valkyrie.exe — a self-contained executable that needs no
-Python install on the target machine. Its writable state (data/, rules, logs)
-is created next to the .exe on first run (see valkyrie/config.py frozen paths).
+The result is dist/Valkyrie.exe — a self-contained executable that needs no
+Python install on the target machine. Double-clicked with no arguments it runs
+the full protection stack in one process (see run_valkyrie.py → `--all`); run it
+with any flag and it behaves exactly like `python -m valkyrie`. Its writable
+state (data/, rules, logs) is created next to the .exe on first run (see
+valkyrie/config.py frozen paths).
 
 NOTE: PyInstaller does not cross-compile. Run this ON WINDOWS to get a Windows
 .exe; running it on Linux/macOS produces a native binary for that OS instead.
@@ -17,9 +21,10 @@ NOTE: PyInstaller does not cross-compile. Run this ON WINDOWS to get a Windows
 import os
 from PyInstaller.utils.hooks import collect_submodules, collect_all
 
-# Output name is overridable so the same recipe can build valkyrie.exe or, e.g.,
-# valkyrie_test.exe:  set VALKYRIE_EXE_NAME before running PyInstaller.
-APP_NAME = os.environ.get("VALKYRIE_EXE_NAME", "valkyrie")
+# Output name is overridable so the same recipe can build Valkyrie.exe or, e.g.,
+# valkyrie_test.exe:  set VALKYRIE_EXE_NAME before running PyInstaller. Default is
+# "Valkyrie" → a single Valkyrie.exe that runs the whole app in one process.
+APP_NAME = os.environ.get("VALKYRIE_EXE_NAME", "Valkyrie")
 
 # ---------------------------------------------------------------------------
 # Read-only assets the running app loads by path (web templates are served via
