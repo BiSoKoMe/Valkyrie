@@ -33,7 +33,6 @@ APP_NAME = os.environ.get("VALKYRIE_EXE_NAME", "Valkyrie")
 datas = [
     ("valkyrie/web/dashboard.html", "valkyrie/web"),
     ("valkyrie/web/edr.html",       "valkyrie/web"),
-    ("valkyrie/web/launcher.html",  "valkyrie/web"),
     ("valkyrie/fleet/dashboard.html", "valkyrie/fleet"),
     ("valkyrie_rules.yaml",         "."),   # template; runtime copy lives by the .exe
 ]

@@ -67,7 +67,7 @@ Double-click stop_valkyrie.bat
 
 Your internet settings return to normal.
 
-**Alternative — the visual launcher:** double-click **`launcher.bat`** to open a clean status page (`launcher.html`). It shows whether Valkyrie is **Running** or **Stopped** and gives you buttons to open the dashboard, restart, or stop protection.
+That's the whole daily flow — **`start_valkyrie.bat`** to start, **`stop_valkyrie.bat`** to stop. Everything else (the live status, the Running/Stopped indicator, restart controls) is in the dashboard at <http://localhost:8090>.
 
 ---
 
@@ -245,10 +245,10 @@ Valkyrie\
 ├── start_valkyrie.bat        Start protection (double-click, daily use)
 ├── stop_valkyrie.bat         Stop protection (double-click, daily use)
 ├── setup_task.ps1            One-time setup (run once as Administrator)
-├── launcher.bat              Opens the visual status/control page
 ├── requirements_modular.txt  Python dependencies to install
 ├── valkyrie_rules.yaml       Your personal allow / block rules
 ├── install_sentry.sh         GL.iNet router installer
+├── build_exe.bat             Build the single Valkyrie.exe (Windows)
 ├── start_all.ps1 / stop_all.ps1   The scripts the tasks actually run
 ├── valkyrie\                 The application itself (python -m valkyrie)
 │   ├── __main__.py           Entry point and command-line flags

@@ -4,6 +4,17 @@
 - **Phase:** 4 (packaging / product coherence)
 - **Date:** 2026-07-14
 
+> **Update (same day) — launcher cleanup.** With the one-app entry in place, the
+> redundant duplicate launchers were removed so the folder has a single obvious
+> start path. Deleted: `start_all.bat`, `stop_all.bat` (thin wrappers around the
+> `.ps1` engines), `valkyrie_start_all.bat` (MAC step + start), `launcher.bat`
+> and its orphaned `valkyrie/web/launcher.html` file:// page (superseded by the
+> dashboard's own System Control panel). **Kept** — the documented daily flow:
+> `setup_task.ps1` (one-time), `start_valkyrie.bat` / `stop_valkyrie.bat`
+> (double-click start/stop), and the `start_all.ps1` / `stop_all.ps1` engines the
+> scheduled tasks actually run. The scheduled-task chain is unchanged; README and
+> the build spec's bundled-assets list were updated to match.
+
 ## Context
 
 Valkyrie is already packaged into a single PyInstaller executable
