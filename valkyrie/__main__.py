@@ -201,6 +201,36 @@ def _print_status_box(console, rows) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Full-stack profile ("merge all of them into one app")
+# ---------------------------------------------------------------------------
+
+def _apply_all_profile(args) -> None:
+    """Expand ``--all`` into the concrete set of always-safe subsystems.
+
+    ``--all`` is the "one app, everything on" switch: on top of the core that is
+    already on by default (DNS sinkhole, firewall, intelligence + application
+    trust, EDR, DoH detector, self-healing) it turns on the two high-value
+    subsystems that are otherwise opt-in — the **web dashboard** and **endpoint
+    telemetry** (process + network collectors). It deliberately does NOT enable
+    the invasive/irreversible extras (TLS interception + CA install, MAC
+    randomization, Windows-telemetry killing, forced no-leak DNS): a production
+    security tool must never perform those silently, so they stay explicit flags
+    the operator can add on top.
+
+    Only ever *enables* subsystems — it never overrides an explicit ``--no-*``
+    the user also passed, so ``--all --no-firewall`` still skips the firewall.
+    Idempotent and side-effect-free beyond mutating ``args``, so it is safe to
+    unit-test directly.
+    """
+    if not getattr(args, "all", False):
+        return
+    args.web = True
+    if not getattr(args, "no_edr", False):
+        # Endpoint telemetry only means anything with the EDR layer present.
+        args.endpoint = True
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -225,6 +255,13 @@ def main() -> None:
                         help="Server network interface for WireGuard NAT (default: eth0)")
     parser.add_argument("--test-dns", metavar="DOMAIN", nargs="?", const="google.com",
                         help="Self-test the DNS interceptor and exit (default domain: google.com)")
+    parser.add_argument("--all", "--full", dest="all", action="store_true",
+                        help="One app, everything on: the full protection stack "
+                             "(DNS + firewall + intelligence + app-trust + EDR + "
+                             "endpoint telemetry + web dashboard). This is what a "
+                             "bare double-click of Valkyrie.exe runs. Invasive "
+                             "extras (--tls, --mac-rand, --kill-telemetry) stay "
+                             "opt-in and can be added on top.")
     parser.add_argument("--web",      action="store_true",  help="Start web dashboard")
     parser.add_argument("--web-port", type=int, default=WEB_PORT, help=f"Web dashboard port (default: {WEB_PORT})")
     parser.add_argument("--web-host", type=str, default=WEB_HOST, help=f"Web dashboard host (default: {WEB_HOST})")
@@ -290,12 +327,19 @@ def main() -> None:
                              "HTTP (only if TLS is terminated by a reverse proxy in front)")
     args = parser.parse_args()
 
-    # Frozen exe double-clicked with no arguments: start the dashboard and let
-    # the browser auto-open to the right port, so a user never has to pass
-    # flags or guess a port. Running from source, or with any flag, is
-    # unchanged. (len(sys.argv)==1 means "no args beyond the program name".)
+    # Frozen exe double-clicked with no arguments: run the complete stack so the
+    # single Valkyrie.exe "just works" as one app — DNS + firewall + intelligence
+    # + app-trust + EDR + endpoint telemetry + dashboard, browser auto-opens. The
+    # run_valkyrie.py entry point already injects --all in this case; this is a
+    # defensive belt-and-suspenders so the behaviour holds however the frozen app
+    # is launched. Running from source, or with any explicit flag, is unchanged.
+    # (len(sys.argv)==1 means "no args beyond the program name".)
     if getattr(sys, "frozen", False) and len(sys.argv) == 1:
-        args.web = True
+        args.all = True
+
+    # Expand the --all profile into concrete subsystem flags (web + endpoint),
+    # honouring any --no-* the user also passed.
+    _apply_all_profile(args)
 
     console = Console()
 
@@ -379,6 +423,19 @@ def main() -> None:
                 console.print(f"  Safe patterns    : {st['safe_patterns']:,}")
                 console.print(f"  Processes profiled: {st['baseline_processes']:,}")
                 console.print(f"  Baseline pairs   : {st['baseline_pairs']:,}")
+                at = st.get("app_trust") or {}
+                tiers = at.get("tiers") or {}
+                console.print(
+                    f"  App trust        : {at.get('tracked', 0):,} apps "
+                    f"(untrusted {tiers.get('untrusted', 0)}, "
+                    f"observing {tiers.get('observing', 0)}, "
+                    f"trusted {tiers.get('trusted', 0)})"
+                )
+                for c in at.get("top_concern", [])[:3]:
+                    console.print(
+                        f"      ⚠ {c['app']} — {c['tier']} (trust {c['trust']}, "
+                        f"flagged {c['flagged']}, blocked {c['blocked']})"
+                    )
                 if st["last_anomaly"]:
                     la = st["last_anomaly"]
                     console.print(f"  Last anomaly     : {la['domain']} ({la['decision']}, {la['score']})")
@@ -1066,6 +1123,13 @@ def main() -> None:
         _es = edr_engine.stats()
         status_rows.append(("EDR", True,
                             f"{_es['plugins']} plugins, {_es['incidents_open']} open incidents"))
+    if process_collector is not None or network_collector is not None:
+        _sensors = []
+        if process_collector is not None:
+            _sensors.append("process")
+        if network_collector is not None:
+            _sensors.append("network")
+        status_rows.append(("Endpoint Telemetry", True, " + ".join(_sensors)))
     if intelligence is not None:
         _ist = intelligence.status()
         if _ist["learning"]:

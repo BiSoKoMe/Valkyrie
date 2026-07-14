@@ -67,7 +67,7 @@ Double-click stop_valkyrie.bat
 
 Your internet settings return to normal.
 
-**Alternative — the visual launcher:** double-click **`launcher.bat`** to open a clean status page (`launcher.html`). It shows whether Valkyrie is **Running** or **Stopped** and gives you buttons to open the dashboard, restart, or stop protection.
+That's the whole daily flow — **`start_valkyrie.bat`** to start, **`stop_valkyrie.bat`** to stop. Everything else (the live status, the Running/Stopped indicator, restart controls) is in the dashboard at <http://localhost:8090>.
 
 ---
 
@@ -134,6 +134,30 @@ channel for managed fleets, are in **`docs/EDR.md`**.
 
 ---
 
+## 6c. Application trust (zero-trust reputation)
+
+Valkyrie treats **every application as untrusted until it proves otherwise**.
+For each app it keeps a quiet trust score that goes **up slowly** as the app
+behaves — clean, expected lookups over time — and **down fast** the moment it
+misbehaves (a blocked destination roughly halves it). Becoming "trusted" takes
+both a good track record *and* real observation time, so a burst of activity in
+one minute can never fast-track an app; and a formerly-good app that starts
+reaching bad places loses its standing immediately. This is Valkyrie's
+zero-trust rule made concrete: *policies get stricter when behaviour changes.*
+
+> **Scope, honestly.** The score is computed **entirely on your machine** from
+> the DNS decisions Valkyrie already makes — it collects nothing new and sends
+> nothing anywhere (and stays in RAM under `--zero-log`). Apps are identified by
+> process name, which a determined piece of malware could spoof; hash-based
+> identity is the roadmap hardening. By default the score is **observe-only** —
+> you can see it (`python -m valkyrie --intelligence-status`), but it changes no
+> block/allow outcome. Setting `APP_TRUST_ENFORCE = True` opts in to *hardening
+> already-suspicious requests from untrusted apps* (an already-**flagged** lookup
+> becomes a block); it will **never** turn an allowed request into a block, so it
+> cannot break working software. See **`docs/adr/0015-application-trust-engine.md`**.
+
+---
+
 ## 7. Advanced flags
 
 If you prefer to start Valkyrie yourself from a terminal:
@@ -168,15 +192,24 @@ python -m valkyrie --port 53 --web --no-ui --web-port 8090 --mac-rand --tls --de
 
 ---
 
-## 7b. Standalone executable (`valkyrie.exe`)
+## 7b. Standalone executable (`Valkyrie.exe`) — one app, everything on
 
 Prefer a single double-clickable file with no Python install on the target
-machine? The whole app — EDR layer and web console included — can be packaged
-into **`valkyrie.exe`** with PyInstaller. On a Windows machine, run
-**`build_exe.bat`** (or `build_exe.ps1`); the result is `dist\valkyrie.exe`,
-which keeps its `data\` folder, rules, and logs next to itself. Full
-instructions and the (honest) cross-compile caveat are in
-**`docs/BUILD_EXE.md`**.
+machine? The **whole app** packages into one **`Valkyrie.exe`** with PyInstaller.
+On a Windows machine, run **`build_exe.bat`** (or `build_exe.ps1`); the result is
+`dist\Valkyrie.exe`, which keeps its `data\` folder, rules, and logs next to
+itself.
+
+**Double-click it and everything comes up at once** — DNS + firewall +
+intelligence + application-trust + EDR + endpoint telemetry (process + network) +
+the web console — in a single process, and the dashboard opens in your browser.
+No scripts, no flags to remember. Running it with no arguments is the same as
+`Valkyrie.exe --all`; pass any explicit flag (e.g. `--hunt list`) and it behaves
+exactly like `python -m valkyrie`. The genuinely invasive extras — TLS inspection
+(`--tls`), MAC randomization (`--mac-rand`), Windows-telemetry killing
+(`--kill-telemetry`) — stay opt-in and are never enabled silently; add them on
+top when you want them. Full instructions and the (honest) cross-compile caveat
+are in **`docs/BUILD_EXE.md`**.
 
 ---
 
@@ -212,10 +245,10 @@ Valkyrie\
 ├── start_valkyrie.bat        Start protection (double-click, daily use)
 ├── stop_valkyrie.bat         Stop protection (double-click, daily use)
 ├── setup_task.ps1            One-time setup (run once as Administrator)
-├── launcher.bat              Opens the visual status/control page
 ├── requirements_modular.txt  Python dependencies to install
 ├── valkyrie_rules.yaml       Your personal allow / block rules
 ├── install_sentry.sh         GL.iNet router installer
+├── build_exe.bat             Build the single Valkyrie.exe (Windows)
 ├── start_all.ps1 / stop_all.ps1   The scripts the tasks actually run
 ├── valkyrie\                 The application itself (python -m valkyrie)
 │   ├── __main__.py           Entry point and command-line flags

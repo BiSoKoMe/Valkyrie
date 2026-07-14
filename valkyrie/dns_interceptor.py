@@ -43,6 +43,7 @@ from .behavioral import BehavioralEngine
 from .blocklist import BlocklistManager
 from .site_scanner import SiteScanner
 from .config import (
+    APP_TRUST_ENFORCE,
     DNS_LISTEN_HOST,
     DNS_LISTEN_PORT,
     DNS_TIMEOUT,
@@ -257,6 +258,10 @@ class DNSInterceptor:
             qname, qtype, proc, payload_size=len(data)
         )
 
+        decision, reason, suspicion, category = self._apply_app_trust(
+            decision, reason, suspicion, category, proc.name
+        )
+
         if self._debug:
             print(f"[dns] {qname}  decision={decision}  proc={proc.name}  reason={reason or '-'}")
 
@@ -323,6 +328,40 @@ class DNSInterceptor:
             suspicion    = suspicion,
             raw_category = category,
         ))
+
+    def _apply_app_trust(
+        self, decision: str, reason: str, suspicion: float, category: str,
+        process_name: str,
+    ) -> tuple[str, str, float, str]:
+        """Zero-trust escalation (opt-in — config.APP_TRUST_ENFORCE, default off).
+
+        Harden the response to an ALREADY-suspicious ('flagged') request from an
+        application that has not earned any trust. This only ever turns
+        'flagged' → 'blocked'; it never touches an 'allowed' decision, so it can
+        never break working software. The block is APP-scoped (this untrusted
+        process), not a claim the DOMAIN is bad — so it is deliberately NOT
+        remembered in domain intelligence. The resulting 'blocked' log then feeds
+        back through app-trust and craters this app's score further.
+
+        Returns the (possibly rewritten) (decision, reason, suspicion, category).
+        """
+        if (
+            not APP_TRUST_ENFORCE
+            or decision != "flagged"
+            or self._intelligence is None
+        ):
+            return decision, reason, suspicion, category
+        try:
+            tier = self._intelligence.app_trust_tier(process_name)
+        except Exception:
+            return decision, reason, suspicion, category
+        if tier != "untrusted":
+            return decision, reason, suspicion, category
+        reason = (f"app-trust: untrusted app · {reason}" if reason
+                  else "app-trust: untrusted app")
+        if self._debug:
+            print(f"  [app-trust] flagged→blocked (untrusted {process_name})")
+        return "blocked", reason, max(suspicion, 0.8), "app_trust"
 
     def _answer_blocked_ip(self, response_wire: bytes) -> Optional[str]:
         """Return the first A/AAAA answer IP that falls in a blocked firewall

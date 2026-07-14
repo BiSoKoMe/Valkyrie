@@ -61,7 +61,12 @@ jobs:
           # These exit cleanly and exercise the frozen import graph + EDR engine.
           dist/valkyrie_test.exe --hunt list
           dist/valkyrie_test.exe --incidents
-          Write-Host "Frozen exe smoke test passed."
+          # The one-app full-stack switch must be present in the frozen binary.
+          $help = dist/valkyrie_test.exe --help | Out-String
+          if ($help -notmatch "--all") {
+            Write-Error "frozen exe is missing the --all full-stack flag"; exit 1
+          }
+          Write-Host "Frozen exe smoke test passed (incl. --all)."
 
       - name: Upload valkyrie_test.exe artifact
         uses: actions/upload-artifact@v4

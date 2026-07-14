@@ -215,4 +215,4 @@ if ($AlreadyRunning) {
 Write-Host ""
 Write-Host "Valkyrie is now protecting this device."
 Write-Host "Dashboard: http://localhost:$WebPort"
-Write-Host "To stop protection, run: stop_all.bat"
+Write-Host "To stop protection, double-click: stop_valkyrie.bat"
