@@ -210,7 +210,7 @@ def _origin_is_local(request) -> bool:
     Origin is a real remote website."""
     origin = request.headers.get("origin")
     if not origin or origin == "null":
-        return True   # curl / launcher.html (file://) — the token is the gate
+        return True   # curl / non-browser (file://) caller — the token is the gate
     try:
         host = urlparse(origin).hostname
     except ValueError:
@@ -542,9 +542,7 @@ def create_app(ctx: Optional[AppContext] = None):
         guard = _edr_guard(request)
         if guard is not None:
             return guard
-        body = await _safe_json(request)
-        report = state.edr.investigate(
-            incident_id, use_ai=bool(body.get("use_ai")), operator="dashboard")
+        report = state.edr.investigate(incident_id, operator="dashboard")
         if report is None:
             return JSONResponse({"error": "unknown incident"}, status_code=404)
         return report

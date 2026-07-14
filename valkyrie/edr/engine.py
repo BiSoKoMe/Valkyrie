@@ -272,12 +272,11 @@ class EdrEngine:
     def hunt_facets(self, since_hours: float = 24.0) -> dict:
         return self._hunter.facets(since_hours)
 
-    def investigate(self, inc_id: str, *, use_ai: bool = False,
-                    operator: str = "local") -> Optional[dict]:
+    def investigate(self, inc_id: str, *, operator: str = "local") -> Optional[dict]:
         inc = self._edr.get_incident(inc_id)
         if inc is None:
             return None
-        report = self._investigator.investigate(inc, use_ai=use_ai, operator=operator)
+        report = self._investigator.investigate(inc, operator=operator)
         # Record that an investigation ran (auditable).
         inc.timeline.append(TimelineEntry(
             kind="note",

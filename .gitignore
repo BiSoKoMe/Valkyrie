@@ -47,7 +47,6 @@ blocklists/oisd_full.txt
 .idea/
 *.suo
 *.user
-.claude/settings.local.json
 
 # OS
 .DS_Store

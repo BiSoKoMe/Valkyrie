@@ -1,7 +1,6 @@
 # Firewall (`valkyrie/firewall.py`) — Audit Report
 
 **Date:** 2026-07-08
-**Branch:** `claude/valkyrie-repo-cleanup-wkijf9`
 **Machine:** `LAPTOP-56ETIOCV`, Windows 11 (real hardware, same machine as the MAC
 and DoT reports).
 **Method:** full read of `valkyrie/firewall.py`, `valkyrie/config.py`,

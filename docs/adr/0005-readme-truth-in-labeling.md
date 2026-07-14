@@ -15,9 +15,8 @@ have, which is the fastest way to lose the trust of exactly the technical buyers
    file/registry telemetry. It is network-layer D&R, not endpoint EDR.
 2. **"behavioral detection catches it by how it acts"** — the behavioral engine
    scores the *domain string* (entropy, query rate, TLD), not process behavior.
-3. **"AI-assisted investigation — a local analyst"** — the default analyst is a
-   deterministic, rule-based template, not a machine-learning model. (The only
-   real AI is the opt-in Claude path, which is already disclosed.)
+3. **"AI-assisted investigation — a local analyst"** — the analyst is a
+   deterministic, rule-based template, not a machine-learning model.
 
 A security product's documentation is part of its threat model: if the README
 overstates coverage, an operator trusts protection they don't have.
@@ -32,8 +31,7 @@ Make the claims precise without deleting the (genuinely useful) features:
 - Behavioral claim rewritten to describe what it actually inspects — the *shape*
   of the DNS request (entropy, burst rate, abuse-prone TLD).
 - "AI-assisted investigation" → "**Automated investigation**", explicitly labeled
-  deterministic/rule-based and fully offline, with Claude called out as the only
-  real-LLM (opt-in) path.
+  deterministic/rule-based and fully offline.
 - Plugin bullet now warns that plugins run with Valkyrie's privileges (arbitrary
   code) — load only trusted plugins; sandboxing is on the roadmap.
 - Documented the ADR-0003 secure-by-default change: dashboard is loopback-only by

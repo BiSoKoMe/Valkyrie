@@ -242,8 +242,7 @@ async function openIncident(id){
       <span>Updated: ${esc((d.updated_at||'').replace('T',' ').slice(0,19))}</span></div>
 
     <div class="sec"><h3>Respond</h3><div class="actions">
-      <button class="primary" onclick="investigate('${d.id}',false)">Investigate</button>
-      <button class="primary" onclick="investigate('${d.id}',true)" title="Sends incident details to the Claude API (opt-in)">AI investigate</button>
+      <button class="primary" onclick="investigate('${d.id}')">Investigate</button>
       <button onclick="respond('block_domain','${esc(d.entity)}','${d.id}')">Block domain</button>
       <button class="danger" onclick="respond('kill_process','','${d.id}')">Kill process</button>
       <button class="danger" onclick="respond('isolate_host','','${d.id}')">Isolate host</button>
@@ -261,15 +260,13 @@ async function openIncident(id){
     ${resp?`<div class="sec"><h3>Response audit</h3><table><thead><tr><th>Action</th><th>Target</th><th>Result</th><th>Detail</th></tr></thead><tbody>${resp}</tbody></table></div>`:''}`;
 }
 
-async function investigate(id, useAI){
+async function investigate(id){
   const slot = document.getElementById('ai-slot');
   slot.innerHTML = '<h3>Investigation</h3><div class="empty-note">Analysing…</div>';
   try{
-    const r = await j('/api/edr/incidents/'+id+'/investigate',{method:'POST',headers:authHeaders(),body:JSON.stringify({use_ai:!!useAI})});
+    const r = await j('/api/edr/incidents/'+id+'/investigate',{method:'POST',headers:authHeaders(),body:JSON.stringify({})});
     let html = '<h3>Investigation — '+esc(r.analyst)+' analyst</h3>';
-    if(r.ai_error) html += '<div class="empty-note">'+esc(r.ai_error)+'</div>';
     html += '<div class="ai">'+esc(r.summary||'')+'</div>';
-    if(r.ai_narrative) html += '<div class="ai" style="margin-top:10px;border-left-color:var(--blue)">'+esc(r.ai_narrative)+'</div>';
     if((r.recommended_actions||[]).length){
       html += '<div style="margin-top:12px"><h3>Recommended actions</h3>';
       html += r.recommended_actions.map(a=>`<div class="rec"><span class="a">${esc(a.action)}</span>${a.target?' <span class="mono">'+esc(a.target)+'</span>':''}<div class="r">${esc(a.rationale)}</div></div>`).join('');

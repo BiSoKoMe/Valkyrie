@@ -40,7 +40,7 @@ build is a turn-key `pyinstaller valkyrie.spec`, not a debugging project.
    build_exe.bat
    ```
    ```powershell
-   .\build_exe.ps1              # add -WithAI to also bundle Claude investigation
+   .\build_exe.ps1
    ```
 
    Or directly:
@@ -80,12 +80,11 @@ whole `dist\` folder. (This is handled by the frozen-path logic in
 | Web dashboard + **EDR console** (`/edr`) | HTML assets bundled; a bare launch (`--all`) opens it |
 | **Endpoint telemetry** (process + network collectors) | on with a bare launch (`--all`); needs bundled `psutil` |
 | EDR layer: detections, incidents, hunting, local response, plugins | all offline |
-| Offline AI-assisted investigation analyst | fully local, no key |
+| Offline investigation analyst (deterministic) | fully local, no key |
 | `cryptography` (signed policy + **signed remote response**) | installed by the build scripts |
 
 | Optional | How |
 |---|---|
-| **Claude-assisted** investigation narrative | `build_exe.ps1 -WithAI`, or `pip install anthropic` before building; still off by default at runtime and needs `ANTHROPIC_API_KEY` |
 | TLS inspection (`--tls`) | `pip install mitmproxy` before building |
 
 Third-party EDR plugins are **not** frozen into the exe — drop them into a
@@ -103,8 +102,8 @@ rebuilding.
   static analysis misses: `uvicorn` (dynamic protocol/loop modules), `fastapi`,
   `starlette`, `anyio`, `dnspython`, and every `valkyrie.*` submodule. Web HTML
   is added as data at `valkyrie/web` and `valkyrie/fleet` so `FileResponse`
-  finds it inside the bundle. Optional extras (`anthropic`, `cryptography`, …)
-  are collected only if present in the build environment.
+  finds it inside the bundle. Optional extras (`cryptography`, …) are collected
+  only if present in the build environment.
 - `valkyrie/config.py` — when `sys.frozen` is set, writable paths resolve next
   to the executable and read-only assets to `sys._MEIPASS`.
 

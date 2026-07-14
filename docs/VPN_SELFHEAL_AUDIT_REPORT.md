@@ -1,7 +1,6 @@
 # WireGuard Multi-Hop + SelfHealing Watchdog — Audit Report
 
 **Date:** 2026-07-08
-**Branch:** `claude/valkyrie-repo-cleanup-wkijf9`
 **Scope:** `valkyrie/multihop.py`, `valkyrie/wireguard.py`, `valkyrie/intelligence/self_heal.py`
 (`class SelfHealing`), `tests/test_multihop.py`, the dashboard's VPN panel
 (`valkyrie/web/dashboard.html`) and `/api/vpn/status` (`valkyrie/web/server.py`).
