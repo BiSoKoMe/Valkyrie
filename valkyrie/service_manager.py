@@ -1,9 +1,9 @@
 """Windows service status helpers.
 
-Valkyrie itself never installs/manages the NSSM service in-process — that is
-done by install_service.bat / uninstall_service.bat at the project root.
-This module only answers "am I running as a service right now?" and "what
-does Windows' Service Control Manager say about ValkyrieShield?".
+Valkyrie itself never installs/manages a Windows service in-process. The daily
+flow auto-starts it via the scheduled task registered by setup_task.ps1. This
+module only answers "am I running as a service right now?" and "what does
+Windows' Service Control Manager say about ValkyrieShield?".
 """
 
 from __future__ import annotations

@@ -213,13 +213,7 @@ are in **`docs/BUILD_EXE.md`**.
 
 ---
 
-## 8. Hardware deployment (GL.iNet)
-
-Valkyrie can also be installed onto a GL.iNet travel router (OpenWrt) so that **every device on the network** — phones, laptops, smart TVs — is protected automatically, with nothing to install on each device. The installer script and its instructions live in **`install_sentry.sh`**; run it on the router over SSH.
-
----
-
-## 9. Emergency recovery
+## 8. Emergency recovery
 
 If anything goes wrong and your internet stops working, the simplest fix is to **double-click `stop_valkyrie.bat`**, which resets everything automatically.
 
@@ -236,7 +230,7 @@ This stops Valkyrie, hands your DNS back to normal, and clears the lookup cache.
 
 ---
 
-## 10. Project structure
+## 9. Project structure
 
 The files a new user actually cares about:
 
@@ -247,7 +241,6 @@ Valkyrie\
 ├── setup_task.ps1            One-time setup (run once as Administrator)
 ├── requirements_modular.txt  Python dependencies to install
 ├── valkyrie_rules.yaml       Your personal allow / block rules
-├── install_sentry.sh         GL.iNet router installer
 ├── build_exe.bat             Build the single Valkyrie.exe (Windows)
 ├── start_all.ps1 / stop_all.ps1   The scripts the tasks actually run
 ├── valkyrie\                 The application itself (python -m valkyrie)
@@ -255,7 +248,6 @@ Valkyrie\
 │   ├── dns_interceptor.py    The DNS bouncer core
 │   ├── telemetry_killer.py   Disables Windows telemetry
 │   └── web\
-│       ├── dashboard.html    The live dashboard
-│       └── launcher.html     The visual start/stop page
+│       └── dashboard.html    The live dashboard (+ /edr console)
 └── data\                     Blocklists, logs, and database (auto-created)
 ```

@@ -210,7 +210,7 @@ def _origin_is_local(request) -> bool:
     Origin is a real remote website."""
     origin = request.headers.get("origin")
     if not origin or origin == "null":
-        return True   # curl / launcher.html (file://) — the token is the gate
+        return True   # curl / non-browser (file://) caller — the token is the gate
     try:
         host = urlparse(origin).hostname
     except ValueError:
