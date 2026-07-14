@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "valkyrie"
+version = "0.2.0"
+description = "Valkyrie — Windows endpoint security platform"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary" }
+authors = [{ name = "Valkyrie" }]
+dependencies = [
+    "psutil>=5.9.0",
+    "dnspython>=2.3.0",
+    "pyyaml>=6.0",
+    "rich>=13.0",
+]
+
+# Everything the packaged product needs beyond the engine's runtime deps.
+# Installed into the frozen build; not required for the CLI to run from source.
+[project.optional-dependencies]
+service = ["fastapi>=0.100", "uvicorn>=0.23", "cryptography>=41.0"]
+ui = ["pystray>=0.19", "Pillow>=10.0"]
+win = ["pywin32>=306; sys_platform == 'win32'"]
+package = ["pyinstaller>=6.0"]
+dev = ["pytest>=7.4"]
+
+# Canonical entry points. These are the exact callables the four frozen
+# executables wrap (see packaging/pyinstaller/*.spec):
+#   ValkyrieCLI.exe      -> valkyrie
+#   ValkyrieService.exe  -> valkyrie-service
+#   ValkyrieUI.exe       -> valkyrie-ui
+#   ValkyrieUpdater.exe  -> valkyrie-updater
+[project.scripts]
+valkyrie = "valkyrie.apps.cli:main"
+valkyrie-service = "valkyrie.apps.service:main"
+valkyrie-ui = "valkyrie.apps.ui:main"
+valkyrie-updater = "valkyrie.apps.updater_app:main"
+
+[tool.setuptools.packages.find]
+include = ["valkyrie*"]
+
+# pytest is scoped to the pytest-native deployment suite. The legacy tests under
+# tests/*.py are standalone scripts (they execute at import / call sys.exit), so
+# they are NOT pytest-collectable and keep their own runner:
+#     python tests/test_<name>.py
+[tool.pytest.ini_options]
+testpaths = ["tests/deploy"]
+python_files = ["test_*.py"]
+addopts = "-q"

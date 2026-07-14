@@ -2,17 +2,57 @@
 
 from pathlib import Path
 
+from .platform_paths import get_layout
+
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
-BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data"
-DATA_DIR.mkdir(exist_ok=True)
+# Directory layout is resolved by ``platform_paths`` so the *same* code runs
+# correctly as a developer checkout (mutable data in repo ``data/``) and as an
+# installed Windows product (read-only code in ``C:\Program Files\Valkyrie``,
+# mutable state in ``C:\ProgramData\Valkyrie``). Downstream constants below are
+# still derived from ``DATA_DIR``, so relocating the data root moves everything
+# in one place with no change to the rest of the codebase.
+_LAYOUT = get_layout().ensure()
+
+BASE_DIR = _LAYOUT.install_dir      # code / resources root (read-only when installed)
+DATA_DIR = _LAYOUT.data_dir         # shared mutable root (ProgramData when installed)
+LOG_DIR = _LAYOUT.log_dir           # dedicated log directory
+CONFIG_DIR = _LAYOUT.config_dir     # machine-wide config
+CACHE_DIR = _LAYOUT.cache_dir
+QUARANTINE_DIR = _LAYOUT.quarantine_dir
+THREATINTEL_DIR = _LAYOUT.threatintel_dir
+USER_DATA_DIR = _LAYOUT.user_data_dir
+DEPLOY_MODE = _LAYOUT.mode
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 DB_PATH        = DATA_DIR / "valkyrie.db"
 BLOCKLIST_PATH = DATA_DIR / "blocklist.txt"
-RULES_PATH     = BASE_DIR / "valkyrie_rules.yaml"
-LOG_PATH       = DATA_DIR / "valkyrie.log"
+LOG_PATH       = LOG_DIR / "valkyrie.log"
+
+
+def _resolve_rules_path() -> Path:
+    """Locate ``valkyrie_rules.yaml``.
+
+    Rules are user-editable, so the writable copy belongs with mutable config
+    (``ProgramData\\Valkyrie`` when installed). But a default file ships in the
+    install/repo tree. Resolution order keeps every deployment working:
+
+      1. the mutable copy (user has customised it), else
+      2. the shipped default in the install/repo root (dev checkout, or a
+         fresh install before first edit), else
+      3. the mutable path (to be created on demand).
+    """
+    mutable = DATA_DIR / "valkyrie_rules.yaml"
+    if mutable.exists():
+        return mutable
+    shipped = BASE_DIR / "valkyrie_rules.yaml"
+    if shipped.exists():
+        return shipped
+    return mutable
+
+
+RULES_PATH     = _resolve_rules_path()
 
 # ---------------------------------------------------------------------------
 # Fleet control plane (multi-device management)
