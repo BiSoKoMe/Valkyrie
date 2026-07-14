@@ -5,12 +5,7 @@
 #  Run ON WINDOWS (PyInstaller does not cross-compile):
 #      Right-click -> Run with PowerShell,  or:  .\build_exe.ps1
 #  Requires Python 3.10+ on PATH. Result: dist\Valkyrie.exe
-#
-#  Flags:
-#      -WithAI   also bundle the optional Claude-assisted investigation
-#                (installs the 'anthropic' package into the .exe)
 # ===================================================================
-param([switch]$WithAI)
 
 $ErrorActionPreference = "Stop"
 Set-Location -Path $PSScriptRoot
@@ -20,10 +15,6 @@ python -m pip install --upgrade pip | Out-Null
 python -m pip install -r requirements_modular.txt pyinstaller
 # cryptography enables signed remote-response; small, so bundle it by default.
 python -m pip install cryptography
-if ($WithAI) {
-    Write-Host "     + bundling optional AI investigation (anthropic)..." -ForegroundColor DarkCyan
-    python -m pip install anthropic
-}
 
 Write-Host "`n [2/3] Building Valkyrie.exe with PyInstaller..." -ForegroundColor Cyan
 python -m PyInstaller --clean --noconfirm valkyrie.spec

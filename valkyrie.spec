@@ -62,7 +62,7 @@ hiddenimports += _uv_hidden
 
 # Optional runtime extras — bundle them only if they're installed in the build
 # environment, so the offline paths still work when they're absent.
-for _opt in ("anthropic", "cryptography", "h11", "httptools", "websockets", "click"):
+for _opt in ("cryptography", "h11", "httptools", "websockets", "click"):
     try:
         _d, _b, _h = collect_all(_opt)
         datas += _d

@@ -11,9 +11,7 @@ name: Tests
 on:
   push:
     branches:
-      - main
-      - master
-      - "claude/**"
+      - "**"
     paths:
       - "valkyrie/**"
       - "tests/**"

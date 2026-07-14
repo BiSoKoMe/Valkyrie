@@ -118,15 +118,14 @@ def main():
         print(f"    · {t['timestamp'][11:19]}  [{t['kind']}]  {t['summary']}")
 
     # 4. INVESTIGATION -------------------------------------------------------
-    hr("4. AI-ASSISTED INVESTIGATION  (offline analyst — always local)")
-    rep = engine.investigate(iid, use_ai=False)
+    hr("4. INVESTIGATION  (offline deterministic analyst — always local)")
+    rep = engine.investigate(iid)
     print(f"  Analyst  : {rep['analyst']}")
     print(f"  Summary  : {rep['summary']}")
     print(f"  Technique: {', '.join(rep['techniques']) or '—'}")
     print("  Recommended response actions:")
     for a in rep["recommended_actions"]:
         print(f"    → {a['action']:14} {a['target'] or '':24} {a['rationale']}")
-    print(f"  (AI narrative available: {rep['ai_available']} — set ANTHROPIC_API_KEY + use_ai=true)")
 
     # 5. RESPONSE ------------------------------------------------------------
     hr("5. RESPONSE ACTION  (POST /api/edr/respond — dry-run first, always audited)")

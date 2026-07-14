@@ -77,7 +77,7 @@ BUCKET_B = [
 
 
 def load_ep():
-    scratch = '/tmp/claude-0/-home-user-Valkyrie/6c733103-2c92-531d-9622-a8c9045146af/scratchpad/'
+    scratch = str(Path(__file__).resolve().parent.parent / 'data') + '/'
     ep = set(); rx = re.compile(r'^\|\|([a-z0-9][a-z0-9.-]*\.[a-z]{2,})[\^/]')
     for fn in glob.glob(scratch + 'easyprivacy_*.txt'):
         for line in open(fn, encoding='utf-8', errors='ignore'):
@@ -143,7 +143,7 @@ def main():
         print("%-36s %-2s %-8s %-6s %s" % (r["domain"], r["bucket"], r["decision"],
                                             r["score"], "Y" if r["caught"] else "MISS"))
 
-    out = Path('/tmp/claude-0/-home-user-Valkyrie/6c733103-2c92-531d-9622-a8c9045146af/scratchpad/bucket_rows.json')
+    out = Path(__file__).resolve().parent.parent / 'data' / 'bucket_rows.json'
     json.dump(rows, open(out, "w"), indent=2)
     print("\nsaved:", out)
 

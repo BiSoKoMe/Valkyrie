@@ -246,22 +246,13 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("facets return top processes", any(p["process_name"] == "mal.exe"
                                              for p in facets["top_processes"]))
 
-    # ── Investigation (offline default, AI opt-in/off) ────────────────
+    # ── Investigation (offline, deterministic analyst) ────────────────
     print("\n-- Investigation -----------------------------------")
-    report = engine.investigate(inc_id, use_ai=False)
+    report = engine.investigate(inc_id)
     check("offline analyst always runs", report["analyst"] == "offline")
     check("investigation recommends actions", len(report["recommended_actions"]) >= 1)
     check("investigation lists MITRE techniques", len(report["techniques"]) >= 1)
     check("investigation has a human summary", len(report["summary"]) > 20)
-    # AI stays off unless explicitly enabled AND a key exists.
-    import os as _os
-    had_key = bool(_os.environ.get("ANTHROPIC_API_KEY") or _os.environ.get("VALKYRIE_AI_KEY"))
-    report_ai = engine.investigate(inc_id, use_ai=True)
-    if had_key:
-        check("AI path attempted when key present", "analyst" in report_ai)
-    else:
-        check("AI opt-in without a key falls back to offline",
-              report_ai["analyst"] == "offline" and "ai_error" in report_ai)
 
     # ── Plugins introspection ─────────────────────────────────────────
     print("\n-- Plugin introspection ----------------------------")

@@ -15,13 +15,9 @@ python -m pip install --upgrade pip >nul
 python -m pip install -r requirements_modular.txt pyinstaller
 if errorlevel 1 goto :fail
 
-REM Optional extras baked into the .exe:
-REM   cryptography  -> enables signed remote-response over the fleet
-REM   anthropic     -> enables the opt-in Claude-assisted investigation
-REM The offline analyst and local response work without either. Installing
-REM cryptography by default (small); uncomment anthropic to bundle AI too.
+REM cryptography enables signed remote-response over the fleet (small, so it is
+REM bundled by default). Local response and the offline analyst work without it.
 python -m pip install cryptography
-REM python -m pip install anthropic
 
 echo.
 echo  [2/3] Building Valkyrie.exe with PyInstaller...

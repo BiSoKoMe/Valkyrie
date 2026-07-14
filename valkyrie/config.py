@@ -461,10 +461,6 @@ EDR_CORRELATION_WINDOW      = 600      # seconds: a detection folds into an open
 # Directory scanned for third-party plugins (detection/responder/enrichment).
 # Empty by default — discovery is opt-in and only from a directory you control.
 EDR_PLUGIN_DIR              = DATA_DIR / "plugins"
-# AI-assisted investigation. OFF by default: turning it on SENDS incident
-# details (including domains) to the Claude API, so it is opt-in and clearly
-# disclosed, matching the roadmap's rule for anything that leaves the machine.
-EDR_AI_INVESTIGATION        = False
 
 # ---------------------------------------------------------------------------
 # Bucket-B: third-party co-occurrence signal (SIGNAL_DESIGN_REPORT.md)

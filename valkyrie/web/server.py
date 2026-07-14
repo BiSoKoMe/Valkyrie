@@ -542,9 +542,7 @@ def create_app(ctx: Optional[AppContext] = None):
         guard = _edr_guard(request)
         if guard is not None:
             return guard
-        body = await _safe_json(request)
-        report = state.edr.investigate(
-            incident_id, use_ai=bool(body.get("use_ai")), operator="dashboard")
+        report = state.edr.investigate(incident_id, operator="dashboard")
         if report is None:
             return JSONResponse({"error": "unknown incident"}, status_code=404)
         return report

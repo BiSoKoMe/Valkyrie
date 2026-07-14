@@ -147,7 +147,7 @@ def main() -> int:
 
     # Persist rows for the report writer
     import json
-    out = Path("/tmp/claude-0/-home-user-Valkyrie/6c733103-2c92-531d-9622-a8c9045146af/scratchpad/diag_rows.json")
+    out = Path(__file__).resolve().parent.parent / 'data' / 'diag_rows.json'
     json.dump({d: rows[d] for d in MISSED}, open(out, "w"), indent=2)
     json.dump({d: finals[d.lower()] for d in MISSED}, open(str(out)+".finals", "w"), indent=2)
     print("\nsaved:", out)

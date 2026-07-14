@@ -29,13 +29,12 @@ and nothing new touches disk.
 | Detection → **incident** correlation with **timelines** | **Built + tested** | `edr/engine.py`, `edr/store.py` |
 | **Threat hunting** — structured queries + 6 saved hunts | **Built + tested** | `edr/hunt.py` |
 | **Response** — block domain, kill process, isolate host (dry-run-first, audited) | **Built + tested** | `edr/response.py` |
-| **AI-assisted investigation** — offline analyst (default) | **Built + tested** | `edr/investigate.py` |
-| AI-assisted investigation — Claude API (opt-in) | **Built, off by default** | `edr/investigate.py` |
+| **Investigation** — offline deterministic analyst | **Built + tested** | `edr/investigate.py` |
 | **Remote response** — signed operator→device commands over the fleet | **Built + tested** | `fleet/command.py`, `fleet/controller.py`, `fleet/agent.py` |
 | Professional **EDR console** (incidents, timelines, hunt, response) | **Built** | `web/edr.html`, `web/server.py` |
 | Live incident streaming over the dashboard WebSocket | **Built** | `web/server.py` |
 
-Everything above is exercised by `tests/test_edr.py` (50 checks) and
+Everything above is exercised by `tests/test_edr.py` (49 checks) and
 `tests/test_fleet_response.py` (21 checks).
 
 ---
@@ -74,23 +73,14 @@ philosophy as the signed updater.
 
 ---
 
-## AI-assisted investigation — the privacy trade-off, stated plainly
+## Investigation — fully local, deterministic
 
-Investigation has two modes:
-
-- **Offline analyst (default, always available).** A deterministic, fully-local
-  writeup built from the incident's own detections: severity rationale, observed
-  MITRE ATT&CK techniques, affected process/entities, a timeline digest, and
-  concrete recommended response actions. No network, no key.
-- **Claude-assisted (opt-in, off by default).** If the operator explicitly asks
-  *and* an API key is present, the incident is summarised by Claude for a richer
-  narrative. **This sends incident details (including domains) to a third
-  party** — so it is gated exactly like the roadmap requires of anything that
-  leaves the machine: opt-in, off by default, clearly disclosed. Any error (no
-  key, no SDK, network blocked) silently falls back to the offline analyst.
-
-Enable it per-investigation from the console ("AI investigate"), or set
-`ANTHROPIC_API_KEY`. The model is configurable via `VALKYRIE_AI_MODEL`.
+Investigation is a **deterministic, fully-local** writeup built from the
+incident's own detections: severity rationale, observed MITRE ATT&CK techniques,
+affected process/entities, a timeline digest, and concrete recommended response
+actions. No network, no key — nothing about an incident ever leaves the machine.
+Run it per-incident from the console ("Investigate") or via the
+`incidents/{id}/investigate` API.
 
 ---
 
@@ -180,6 +170,5 @@ The **detection/response engineering** is real, local-first, and tested. It
 turns Valkyrie's existing signal into triable incidents with a genuine
 response path, and it does so without weakening the privacy story: EDR data
 never leaves the machine, and the fleet only ever carries control commands and
-status metadata — never browsing history. The one place data can leave — the
-optional Claude-assisted investigation — is off by default and clearly
-disclosed, exactly where the trade-off belongs.
+status metadata — never browsing history. Investigation is fully local and
+deterministic, so no incident detail is ever sent to a third party.
