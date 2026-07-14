@@ -1,11 +1,11 @@
 @echo off
 REM ===================================================================
-REM  Build valkyrie.exe  -  a single self-contained Windows executable
+REM  Build Valkyrie.exe  -  a single self-contained Windows executable
 REM  bundling the whole app, including the EDR / security-operations
 REM  layer and the web console.
 REM
 REM  Run this ON WINDOWS (PyInstaller does not cross-compile). You need
-REM  Python 3.10+ on PATH. The result is dist\valkyrie.exe.
+REM  Python 3.10+ on PATH. The result is dist\Valkyrie.exe.
 REM ===================================================================
 setlocal
 
@@ -24,24 +24,28 @@ python -m pip install cryptography
 REM python -m pip install anthropic
 
 echo.
-echo  [2/3] Building valkyrie.exe with PyInstaller...
+echo  [2/3] Building Valkyrie.exe with PyInstaller...
 python -m PyInstaller --clean --noconfirm valkyrie.spec
 if errorlevel 1 goto :fail
 
 echo.
 echo  [3/3] Done.
 echo.
-if exist dist\valkyrie.exe (
-    echo  Built:  dist\valkyrie.exe
+if exist dist\Valkyrie.exe (
+    echo  Built:  dist\Valkyrie.exe
+    echo.
+    echo  One app, everything on: just double-click Valkyrie.exe (or run it
+    echo  with no arguments) and the full stack starts - DNS, firewall,
+    echo  intelligence, app-trust, EDR, endpoint telemetry and the dashboard.
     echo.
     echo  Quick check:
-    echo      dist\valkyrie.exe --hunt list
-    echo      dist\valkyrie.exe --web
+    echo      dist\Valkyrie.exe --hunt list        (read-only, exits)
+    echo      dist\Valkyrie.exe --all              (explicit full stack)
     echo.
     echo  The exe keeps its data\ folder, valkyrie_rules.yaml and logs
     echo  next to itself - copy the whole dist\ folder to deploy.
 ) else (
-    echo  WARNING: dist\valkyrie.exe was not produced - check the log above.
+    echo  WARNING: dist\Valkyrie.exe was not produced - check the log above.
 )
 goto :eof
 

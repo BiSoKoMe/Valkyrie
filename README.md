@@ -192,15 +192,24 @@ python -m valkyrie --port 53 --web --no-ui --web-port 8090 --mac-rand --tls --de
 
 ---
 
-## 7b. Standalone executable (`valkyrie.exe`)
+## 7b. Standalone executable (`Valkyrie.exe`) — one app, everything on
 
 Prefer a single double-clickable file with no Python install on the target
-machine? The whole app — EDR layer and web console included — can be packaged
-into **`valkyrie.exe`** with PyInstaller. On a Windows machine, run
-**`build_exe.bat`** (or `build_exe.ps1`); the result is `dist\valkyrie.exe`,
-which keeps its `data\` folder, rules, and logs next to itself. Full
-instructions and the (honest) cross-compile caveat are in
-**`docs/BUILD_EXE.md`**.
+machine? The **whole app** packages into one **`Valkyrie.exe`** with PyInstaller.
+On a Windows machine, run **`build_exe.bat`** (or `build_exe.ps1`); the result is
+`dist\Valkyrie.exe`, which keeps its `data\` folder, rules, and logs next to
+itself.
+
+**Double-click it and everything comes up at once** — DNS + firewall +
+intelligence + application-trust + EDR + endpoint telemetry (process + network) +
+the web console — in a single process, and the dashboard opens in your browser.
+No scripts, no flags to remember. Running it with no arguments is the same as
+`Valkyrie.exe --all`; pass any explicit flag (e.g. `--hunt list`) and it behaves
+exactly like `python -m valkyrie`. The genuinely invasive extras — TLS inspection
+(`--tls`), MAC randomization (`--mac-rand`), Windows-telemetry killing
+(`--kill-telemetry`) — stay opt-in and are never enabled silently; add them on
+top when you want them. Full instructions and the (honest) cross-compile caveat
+are in **`docs/BUILD_EXE.md`**.
 
 ---
 
