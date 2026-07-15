@@ -28,6 +28,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Render the actual desktop SPA in a real headless Chromium and assert it draws
+  # the dashboard, toggles START/STOP, navigates every page, and plays the intro +
+  # boot checklist with zero JavaScript errors. This is the automated proof of the
+  # "dashboard renders / start-stop works / no browser errors" requirement, and it
+  # runs fast on Linux so a broken UI fails the PR without waiting for the Windows
+  # build.
+  ui-render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Playwright + Chromium
+        run: |
+          python -m pip install --upgrade pip
+          pip install playwright pytest
+          python -m playwright install --with-deps chromium
+      - name: Render-test the desktop UI
+        run: python -m pytest tests/deploy/test_ui_render.py -v
+      - name: Capture UI screenshots
+        if: always()
+        run: python packaging/ui_screenshots.py || true
+      - name: Upload UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-screenshots
+          path: packaging/reports/ui/*.png
+          if-no-files-found: warn
+
   build:
     runs-on: windows-latest
     timeout-minutes: 45

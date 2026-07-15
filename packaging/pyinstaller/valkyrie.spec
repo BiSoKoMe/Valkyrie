@@ -7,7 +7,7 @@ tree) plus bundled resources:
 
     dist/Valkyrie/
       ValkyrieService.exe
-      ValkyrieUI.exe
+      Valkyrie.exe
       ValkyrieCLI.exe
       ValkyrieUpdater.exe
       _internal/            <- shared CPython runtime + libs (the "runtime\")
@@ -30,7 +30,7 @@ minimal signatures.
 
 import os
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 REPO_ROOT = os.path.abspath(os.getcwd())
 PKG = os.path.join(REPO_ROOT, "valkyrie")
@@ -52,7 +52,7 @@ _candidate_datas = [
 ]
 
 # The native desktop UI is a directory of static files (HTML/CSS/JS). Ship every
-# file under valkyrie/web/app so ValkyrieUI.exe can render it from disk and the
+# file under valkyrie/web/app so Valkyrie.exe can render it from disk and the
 # engine can serve it at /app for the browser fallback. Enumerated (not a single
 # directory entry) so PyInstaller preserves the exact layout the loader expects.
 _APP_SRC = os.path.join(PKG, "web", "app")
@@ -65,7 +65,7 @@ if os.path.isdir(_APP_SRC):
 DATAS = [(src, dst) for (src, dst) in _candidate_datas if os.path.exists(src)]
 
 # Dynamically-imported modules PyInstaller cannot see by static analysis.
-# ``webview`` (pywebview) is the native window host for ValkyrieUI; its platform
+# ``webview`` (pywebview) is the native window host for Valkyrie; its platform
 # backends (Edge WebView2 via winforms) are imported dynamically, so collect the
 # whole package. It is optional — the UI degrades to the browser without it — so
 # a missing package must not fail the freeze.
@@ -80,6 +80,25 @@ HIDDEN += [
     "win32event", "servicemanager", "win32evtlog", "win32evtlogutil",
 ]
 
+# The native window will NOT start from a partial pywebview install:
+# collect_submodules only gathers .py modules, but pywebview ships JS assets and
+# its Windows backend needs pythonnet's native runtime (Python.Runtime.dll, the
+# CLR loader). collect_all pulls the data files AND binaries too. Without this
+# the frozen Valkyrie imports webview but fails to create a window — the exact
+# failure that made the installed app fall back to a browser. Best-effort so the
+# freeze still works on a box without these optional deps.
+BINARIES = []
+for pkg in ("webview", "pythonnet", "clr_loader", "proxy_tools"):
+    try:
+        d, b, h = collect_all(pkg)
+        DATAS += d
+        BINARIES += b
+        HIDDEN += h
+    except Exception:
+        pass
+# Explicit backend + CLR modules pywebview imports lazily on Windows.
+HIDDEN += ["clr", "webview.platforms.winforms", "webview.platforms.edgechromium"]
+
 EXCLUDES = ["tkinter", "pytest", "_pytest"]
 
 
@@ -87,7 +106,7 @@ def _analysis(entry):
     return Analysis(
         [os.path.join(HERE, entry)],
         pathex=[REPO_ROOT],
-        binaries=[],
+        binaries=BINARIES,
         datas=DATAS,
         hiddenimports=HIDDEN,
         hookspath=[],
@@ -105,7 +124,7 @@ a_updater = _analysis("entry_updater.py")
 # Share one dependency analysis across the four executables (multipackage).
 MERGE(
     (a_service, "entry_service", "ValkyrieService"),
-    (a_ui, "entry_ui", "ValkyrieUI"),
+    (a_ui, "entry_ui", "Valkyrie"),
     (a_cli, "entry_cli", "ValkyrieCLI"),
     (a_updater, "entry_updater", "ValkyrieUpdater"),
 )
@@ -121,7 +140,7 @@ exe_service = EXE(
 )
 exe_ui = EXE(
     pyz_ui, a_ui.scripts, [], exclude_binaries=True,
-    name="ValkyrieUI", console=False, icon=ICON, version=VERSION_FILE,  # windowed
+    name="Valkyrie", console=False, icon=ICON, version=VERSION_FILE,  # windowed (flagship app)
 )
 exe_cli = EXE(
     pyz_cli, a_cli.scripts, [], exclude_binaries=True,

@@ -308,7 +308,7 @@ are no Windows buttons, no neon, no clutter.
 - **Build the installer:** [`packaging/README.md`](packaging/README.md)
 
 The four shipped executables map to `valkyrie/apps/`:
-`ValkyrieService.exe` (engine host), `ValkyrieUI.exe` (**native desktop app +
+`ValkyrieService.exe` (engine host), `Valkyrie.exe` (**native desktop app +
 tray**), `ValkyrieCLI.exe` (`valkyrie status|scan|doctor|…`), and
 `ValkyrieUpdater.exe` (signed updates). The desktop UI itself is a bundle of
 static files under `valkyrie/web/app/` rendered in a native OS webview; it

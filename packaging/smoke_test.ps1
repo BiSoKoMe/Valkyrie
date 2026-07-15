@@ -19,13 +19,13 @@ function Assert($cond, $msg) {
 
 $cli     = Join-Path $DistDir "ValkyrieCLI.exe"
 $svc     = Join-Path $DistDir "ValkyrieService.exe"
-$ui      = Join-Path $DistDir "ValkyrieUI.exe"
+$ui      = Join-Path $DistDir "Valkyrie.exe"
 $updater = Join-Path $DistDir "ValkyrieUpdater.exe"
 
 Write-Host "== presence =="
 Assert (Test-Path $cli)     "ValkyrieCLI.exe present"
 Assert (Test-Path $svc)     "ValkyrieService.exe present"
-Assert (Test-Path $ui)      "ValkyrieUI.exe present"
+Assert (Test-Path $ui)      "Valkyrie.exe present"
 Assert (Test-Path $updater) "ValkyrieUpdater.exe present"
 
 Write-Host "== CLI runs without Python =="
@@ -47,6 +47,15 @@ Assert ($LASTEXITCODE -eq 11) "Updater '--check' reports no channel configured (
 Write-Host "== service exe responds to unknown-arg without crashing =="
 & $svc bogus 2>&1 | Out-Null
 Assert ($LASTEXITCODE -eq 2) "Service exe rejects unknown arg cleanly (exit 2)"
+
+Write-Host "== UI can actually start its native window =="
+# Prove the frozen build can create a window: the SPA is bundled AND pywebview +
+# its pythonnet/clr backend import. Run it through the *console* CLI (Valkyrie
+# is windowed — no stdout/exit code), which shares the same frozen runtime, so
+# the diagnosis is visible and the exit code reliable.
+$uicheck = & $cli ui-selfcheck 2>&1
+Write-Host ($uicheck -join "`n")
+Assert ($LASTEXITCODE -eq 0) "UI self-check passes (native window can start)"
 
 Write-Host "Smoke test passed."
 exit 0

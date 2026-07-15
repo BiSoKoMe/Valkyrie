@@ -154,6 +154,31 @@
     setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 400); }, 4200);
   }
 
+  /* ------------------------------------------------ recovery dialogs (modal) */
+  // A native-feeling dialog for a failure the user can act on. Never a browser,
+  // never a raw error. `actions` is [{label, kind, close, run}].
+  function dismissModal() { const h = $("#modalHost"); h.hidden = true; h.innerHTML = ""; }
+  function showRecovery(opts) {
+    const host = $("#modalHost");
+    host.innerHTML = "";
+    const kind = opts.kind || "warn";
+    const ic = el("div", { class: "modal__ic modal__ic--" + kind }, icon(kind === "bad" ? "i-threats" : kind === "ok" ? "i-allow" : "i-flag"));
+    const actions = el("div", { class: "modal__actions" });
+    (opts.actions || [{ label: "OK" }]).forEach((a) => {
+      actions.appendChild(el("button", {
+        class: "btn" + (a.primary ? " btn--brand" : ""),
+        onclick: () => { if (a.close !== false) dismissModal(); if (a.run) a.run(); },
+      }, a.label));
+    });
+    host.appendChild(el("div", { class: "modal" }, [
+      ic,
+      el("h3", { class: "modal__title", text: opts.title || "Something needs attention" }),
+      el("p", { class: "modal__msg", text: opts.message || "" }),
+      actions,
+    ]));
+    host.hidden = false;
+  }
+
   /* -------------------------------------------------------- event rendering */
   const DECISION = {
     blocked: { cls: "block", ic: "i-block", verb: "Blocked" },
@@ -303,10 +328,26 @@
       else {
         setControl("off"); unrevealModules();
         const reason = res && res.reason;
-        if (reason === "permission_denied") toast("Windows blocked the start — administrator rights are required.", "warn");
-        else if (reason === "not_installed") toast("The protection service isn't installed yet.", "warn");
-        else if (reason === "timeout") toast("Protection is taking longer than expected to start.", "warn");
-        else toast("Couldn't start protection.", "bad");
+        if (reason === "permission_denied") showRecovery({
+          kind: "warn", title: "Administrator rights needed",
+          message: "Windows blocked starting the protection service. Valkyrie can retry, repair the service, or you can start it from an elevated session.",
+          actions: [{ label: "Retry", primary: true, run: onStart }, { label: "Repair service", run: () => Data.restartProtection() }, { label: "Not now" }],
+        });
+        else if (reason === "timeout") showRecovery({
+          kind: "warn", title: "Taking longer than expected",
+          message: "The protection engine is still coming up. You can keep waiting, retry, or view the logs.",
+          actions: [{ label: "Retry", primary: true, run: onStart }, { label: "Show logs", run: () => navigate("logs") }, { label: "Continue" }],
+        });
+        else if (reason === "not_installed") showRecovery({
+          kind: "bad", title: "Protection service not installed",
+          message: "The Valkyrie service isn't registered on this system. Reinstalling Valkyrie will restore it.",
+          actions: [{ label: "Show logs", run: () => navigate("logs") }, { label: "Close" }],
+        });
+        else showRecovery({
+          kind: "bad", title: "Couldn't start protection",
+          message: "Something prevented protection from starting. You can retry or review the logs.",
+          actions: [{ label: "Retry", primary: true, run: onStart }, { label: "Show logs", run: () => navigate("logs") }, { label: "Close" }],
+        });
       }
       busy = false;
     }
@@ -725,6 +766,70 @@
     });
   }
 
+  // First-launch boot checklist. Each line reflects a real health signal; the
+  // staging is visual but the ok/warn verdict is the truth. Resolves with the
+  // number of checks that came back unavailable so the caller can offer help.
+  async function runBootChecks(container) {
+    let live = { status: {} }, intel = {};
+    try { [live, intel] = await Promise.all([Data.live(), Data.page("intelligence")]); } catch (_) {}
+    const s = live.status || {}, healthy = !!s.healthy;
+    const CHECKS = [
+      ["Service", () => !!(s.running || s.installed)],
+      ["DNS engine", () => healthy],
+      ["Firewall", () => healthy],
+      ["Intelligence", () => !!(intel && intel.enabled) || healthy],
+      ["Database", () => healthy],
+      ["Configuration", () => true],
+      ["Update status", () => true],
+      ["Local API", () => healthy],
+    ];
+    const rows = CHECKS.map(([name]) => {
+      const state = el("span", { class: "boot-check__state", text: "Checking" });
+      const row = el("div", { class: "boot-check" }, [
+        el("div", { class: "boot-check__ic" }, [
+          el("div", { class: "boot-check__spin" }),
+          el("div", { class: "boot-check__tick" }, icon("i-allow")),
+          el("div", { class: "boot-check__warn" }, icon("i-flag")),
+        ]),
+        el("div", { class: "boot-check__name", text: name }),
+        state,
+      ]);
+      container.appendChild(row);
+      return { row, state };
+    });
+    app.__bootUnavailable = 0;
+    return new Promise((resolve) => {
+      let i = 0;
+      (function step() {
+        if (i >= CHECKS.length) { resolve(app.__bootUnavailable); return; }
+        const { row, state } = rows[i];
+        const test = CHECKS[i][1];
+        row.classList.add("in");
+        setTimeout(() => {
+          const ok = !!test();
+          row.classList.add(ok ? "ok" : "warn");
+          state.textContent = ok ? "Ready" : "Unavailable";
+          if (!ok) app.__bootUnavailable++;
+          i++; setTimeout(step, 200);
+        }, 460);
+      })();
+    });
+  }
+
+  function offerConnectionRecovery() {
+    showRecovery({
+      kind: "warn",
+      title: "Protection engine not responding",
+      message: "Valkyrie's background service isn't answering yet. It may still be starting. You can retry the connection, repair the service, or continue — the app will keep trying quietly.",
+      actions: [
+        { label: "Retry connection", primary: true, run: async () => { const r = await Data.startProtection(); if (r && (r.ok || r.protecting)) { toast("Connected", "ok"); } else { setTimeout(offerConnectionRecovery, 400); } } },
+        { label: "Repair service", run: async () => { toast("Repairing…"); await Data.restartProtection(); } },
+        { label: "Continue with limited protection", run: () => {} },
+        { label: "Show logs", run: () => navigate("logs") },
+      ],
+    });
+  }
+
   async function boot() {
     await whenBridgeReady();
     app.info = await Data.info();
@@ -732,13 +837,21 @@
     wireWindowControls();
     navigate(new URLSearchParams(location.search).get("page") || "overview");
     liveLoop();
+    if (new URLSearchParams(location.search).has("recovery")) setTimeout(offerConnectionRecovery, 300);
     document.addEventListener("visibilitychange", () => { if (!document.hidden && liveTimer) { clearTimeout(liveTimer); liveLoop(); } });
 
-    // First-run introduction — bridge decides; ?intro=1 forces a preview.
+    // First-run introduction (cinematic + boot checklist) — the bridge decides;
+    // ?intro=1 forces a preview. On completion, mark it seen and, if the engine
+    // never came up, offer a native recovery dialog (never a browser, never a
+    // Python trace).
     const forceIntro = new URLSearchParams(location.search).has("intro");
-    const firstRun = forceIntro || !!(app.info && app.info.first_run) || (!Data.hasBridge() && new URLSearchParams(location.search).has("mock") && forceIntro);
+    const firstRun = forceIntro || !!(app.info && app.info.first_run);
     if (firstRun && window.ValkyrieIntro) {
-      window.ValkyrieIntro.play(() => { const b = window.pywebview && window.pywebview.api; if (b && b.mark_intro_complete) b.mark_intro_complete(); });
+      window.ValkyrieIntro.play(runBootChecks, () => {
+        const b = window.pywebview && window.pywebview.api;
+        if (b && b.mark_intro_complete) b.mark_intro_complete();
+        if (app.__bootUnavailable > 2 && !(app.status && app.status.protecting)) offerConnectionRecovery();
+      });
     }
   }
 

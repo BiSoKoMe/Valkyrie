@@ -1,4 +1,4 @@
-"""Local IPC client — how ValkyrieUI.exe and ValkyrieCLI.exe talk to the service.
+"""Local IPC client — how Valkyrie.exe and ValkyrieCLI.exe talk to the service.
 
 The security engine runs inside ``ValkyrieService.exe``. The desktop app and the
 command-line tool contain **no** engine; they are thin clients that reach the

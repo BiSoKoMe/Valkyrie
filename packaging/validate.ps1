@@ -47,7 +47,7 @@ $p = Start-Process -FilePath $SetupExe -ArgumentList @(
 Check "installer exit code 0" ($p.ExitCode -eq 0)
 
 Write-Host "== 2. filesystem layout (code in Program Files) =="
-foreach ($exe in @("ValkyrieService.exe","ValkyrieUI.exe","ValkyrieCLI.exe","ValkyrieUpdater.exe")) {
+foreach ($exe in @("ValkyrieService.exe","Valkyrie.exe","ValkyrieCLI.exe","ValkyrieUpdater.exe")) {
   Check "installed: $exe" (Test-Path (Join-Path $installDir $exe))
 }
 Check "shared runtime (_internal) present" (Test-Path (Join-Path $installDir "_internal"))

@@ -262,6 +262,19 @@ def cmd_update(args: argparse.Namespace) -> int:
     return updater_app.run(check_only=bool(args.check), channel=args.channel)
 
 
+def cmd_ui_selfcheck(args: argparse.Namespace) -> int:
+    """Validate that the desktop UI can start its native window.
+
+    Runs the UI's own self-check from the *console* CLI so its diagnosis is
+    visible and its exit code reliable (Valkyrie.exe is a windowed binary with
+    no console, so it cannot report this itself). The CLI and UI share one frozen
+    runtime, so this validates the exact bundle the UI would use. Used by the
+    packaging smoke test to fail the build if the window could not start.
+    """
+    from .ui import selfcheck
+    return selfcheck()
+
+
 def cmd_service(args: argparse.Namespace) -> int:
     if not is_windows() and args.action in ("start", "stop", "restart", "install", "uninstall"):
         _err("service control is only available on Windows.")
@@ -374,6 +387,10 @@ def build_parser() -> argparse.ArgumentParser:
                    choices=["start", "stop", "restart", "status",
                             "install", "uninstall"])
     p.set_defaults(func=cmd_service)
+
+    p = sub.add_parser("ui-selfcheck",
+                       help="verify the desktop UI can start its native window")
+    p.set_defaults(func=cmd_ui_selfcheck)
 
     return parser
 

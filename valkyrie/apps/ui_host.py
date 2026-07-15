@@ -1,6 +1,6 @@
 """Host-side logic for the Valkyrie desktop application.
 
-``ValkyrieUI.exe`` is a *thin* desktop shell (see :mod:`valkyrie.apps.ui`): it
+``Valkyrie.exe`` is a *thin* desktop shell (see :mod:`valkyrie.apps.ui`): it
 renders an HTML/CSS/JS single-page app inside a native OS webview and contains
 **no** security engine. Everything it shows is read from ``ValkyrieService.exe``
 over the loopback control API (:mod:`valkyrie.ipc`); everything privileged it

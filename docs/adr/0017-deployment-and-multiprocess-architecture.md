@@ -43,7 +43,7 @@ exists, without rewriting the engine:
 | Executable | Wraps | Runs as | Contains engine? |
 |------------|-------|---------|------------------|
 | `ValkyrieService.exe` | `valkyrie.apps.service:main` | Windows service (SCM) | **Yes** — the only process that does |
-| `ValkyrieUI.exe` | `valkyrie.apps.ui:main` | Per-user desktop (tray) | No |
+| `Valkyrie.exe` | `valkyrie.apps.ui:main` | Per-user desktop (tray) | No |
 | `ValkyrieCLI.exe` | `valkyrie.apps.cli:main` | On-demand console | No |
 | `ValkyrieUpdater.exe` | `valkyrie.apps.updater_app:main` | On-demand / scheduled, elevated | No |
 
