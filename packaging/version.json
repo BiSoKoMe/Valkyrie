@@ -1,0 +1,10 @@
+{
+  "_comment": "Update manifest template served per channel by the update server. The updater fetches {manifest, signature_hex}; 'manifest' is Ed25519-signed offline with the release private key (see valkyrie/updater.py). sha256 is the hash of the downloaded artifact.",
+  "manifest": {
+    "version": "0.2.0",
+    "url": "https://updates.valkyrie.example/stable/Valkyrie-0.2.0.zip",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "notes": "Initial packaged release."
+  },
+  "signature_hex": ""
+}

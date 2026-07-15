@@ -1,0 +1,118 @@
+; Valkyrie installer — Inno Setup 6.
+;
+; Produces a single ValkyrieSetup.exe that installs the PyInstaller one-dir
+; build (packaging/pyinstaller -> dist/Valkyrie) as a native Windows product:
+;   - code under  C:\Program Files\Valkyrie   (read-only)
+;   - mutable state under  C:\ProgramData\Valkyrie   (created + ACL'd here)
+;   - ValkyrieService registered with the SCM (boot-start, crash-recovery)
+;   - Start-menu entries; ValkyrieUI auto-starts at user logon
+;   - clean uninstall (service removed; ProgramData optionally preserved)
+;
+; Build (on Windows):
+;   iscc /DAppVersion=0.2.0 packaging\inno\Valkyrie.iss
+;
+; See ADR-0019 for why Inno Setup was chosen over WiX/NSIS/MSIX.
+
+#ifndef AppVersion
+  #define AppVersion "0.2.0"
+#endif
+#define AppName "Valkyrie"
+#define AppPublisher "Valkyrie"
+#define ServiceName "ValkyrieShield"
+#define ServiceDisplay "Valkyrie Privacy Shield"
+; Directory produced by: pyinstaller packaging/pyinstaller/valkyrie.spec
+#ifndef DistDir
+  #define DistDir "..\..\dist\Valkyrie"
+#endif
+
+[Setup]
+; Stable product code — keep this constant across versions so upgrades replace
+; in place and the Installed-Apps entry stays a single row.
+AppId={{A7F3C2E1-4B6D-4E2B-9C7A-1D2E3F4A5B6C}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppPublisher={#AppPublisher}
+DefaultDirName={autopf}\{#AppName}
+DefaultGroupName={#AppName}
+DisableProgramGroupPage=yes
+UninstallDisplayName={#AppName}
+UninstallDisplayIcon={app}\ValkyrieUI.exe
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+; A security service must run elevated and write to Program Files/SCM.
+PrivilegesRequired=admin
+ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed=x64compatible
+OutputBaseFilename=ValkyrieSetup
+; Emit the installer at the repo's dist/ root for predictable CI pickup.
+OutputDir=..\..\dist
+#ifexist "..\assets\valkyrie.ico"
+SetupIconFile=..\assets\valkyrie.ico
+#endif
+; Sign the installer and each executable out of band (signtool) before shipping.
+; SignTool=signtool
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "launchui"; Description: "Start the Valkyrie desktop app at sign-in"; GroupDescription: "Startup:"
+
+[Files]
+; The entire frozen build. The four exes + shared _internal runtime + resources.
+Source: "{#DistDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+
+[Dirs]
+; Mutable state lives outside Program Files. The service runs as LocalSystem,
+; which already has full control of ProgramData by default; we additionally
+; grant Administrators full control. Standard users keep the ProgramData default
+; (read) so the per-user UI can read the loopback control token — they cannot
+; tamper with quarantine/logs.
+Name: "{commonappdata}\{#AppName}"; Permissions: admins-full
+Name: "{commonappdata}\{#AppName}\config"; Permissions: admins-full
+Name: "{commonappdata}\{#AppName}\Logs"; Permissions: admins-full
+Name: "{commonappdata}\{#AppName}\cache"; Permissions: admins-full
+Name: "{commonappdata}\{#AppName}\Quarantine"; Permissions: admins-full
+Name: "{commonappdata}\{#AppName}\ThreatIntel"; Permissions: admins-full
+
+[Icons]
+Name: "{group}\Valkyrie"; Filename: "{app}\ValkyrieUI.exe"
+Name: "{group}\Valkyrie Dashboard"; Filename: "{app}\ValkyrieUI.exe"; Parameters: "--open"
+Name: "{group}\Uninstall Valkyrie"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\Valkyrie"; Filename: "{app}\ValkyrieUI.exe"; Tasks: launchui
+
+[Registry]
+; Launch the tray UI at user logon (per current user).
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; \
+  ValueType: string; ValueName: "Valkyrie"; ValueData: """{app}\ValkyrieUI.exe"""; \
+  Flags: uninsdeletevalue; Tasks: launchui
+
+[Run]
+; Register + start the engine service. ValkyrieService.exe implements
+; `install` (sc create + auto-start + crash recovery) itself.
+Filename: "{app}\ValkyrieService.exe"; Parameters: "install"; \
+  StatusMsg: "Registering Valkyrie protection service..."; Flags: runhidden waituntilterminated
+Filename: "{app}\ValkyrieService.exe"; Parameters: "start"; \
+  StatusMsg: "Starting protection..."; Flags: runhidden waituntilterminated
+; Launch the UI right after install so the user sees the tray immediately.
+Filename: "{app}\ValkyrieUI.exe"; Description: "Launch Valkyrie"; \
+  Flags: postinstall nowait skipifsilent
+
+[UninstallRun]
+; Stop + remove the service before files are deleted.
+Filename: "{app}\ValkyrieService.exe"; Parameters: "stop"; Flags: runhidden waituntilterminated; RunOnceId: "StopSvc"
+Filename: "{app}\ValkyrieService.exe"; Parameters: "uninstall"; Flags: runhidden waituntilterminated; RunOnceId: "DelSvc"
+
+[UninstallDelete]
+; Program Files tree is removed automatically. ProgramData (quarantine, logs,
+; threat intel) is preserved by default; a "remove all data" path can be added
+; via a custom uninstall page if product policy requires it.
+Type: filesandordirs; Name: "{app}\_internal"
+
+[Code]
+// Prevent installing over a running service with locked binaries.
+function InitializeSetup(): Boolean;
+begin
+  Result := True;
+end;

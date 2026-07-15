@@ -257,3 +257,21 @@ Valkyrie\
 │       └── launcher.html     The visual start/stop page
 └── data\                     Blocklists, logs, and database (auto-created)
 ```
+
+---
+
+## 11. Packaged Windows product (in progress)
+
+Valkyrie is being packaged to install and run like commercial security software
+— a single `ValkyrieSetup.exe`, no Python/Git/terminal required, a background
+Windows service that starts at boot, and a desktop tray app. The engine and
+security architecture are unchanged; this is a deployment layer on top.
+
+- **Architecture & decisions:** [`docs/adr/`](docs/adr/README.md) (ADR-0017…0022)
+- **Roadmap & status:** [`docs/DEPLOYMENT_ROADMAP.md`](docs/DEPLOYMENT_ROADMAP.md)
+- **Build the installer:** [`packaging/README.md`](packaging/README.md)
+
+The four shipped executables map to `valkyrie/apps/`:
+`ValkyrieService.exe` (engine host), `ValkyrieUI.exe` (tray), `ValkyrieCLI.exe`
+(`valkyrie status|scan|doctor|…`), and `ValkyrieUpdater.exe` (signed updates).
+Developer workflow (`python -m valkyrie`, repo-local `data/`) is unchanged.
