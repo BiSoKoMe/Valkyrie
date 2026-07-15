@@ -347,6 +347,42 @@ body[data-protecting="true"] .ambient__glow--a { background: radial-gradient(cir
 .intro__skip { position: absolute; bottom: 30px; right: 34px; z-index: 3; font-size: 12.5px; color: rgba(255,255,255,.4); padding: 8px 16px; border: 1px solid rgba(255,255,255,.12); border-radius: 999px; transition: color .2s, border-color .2s, background .2s; }
 .intro__skip:hover { color: #fff; border-color: rgba(255,255,255,.3); background: rgba(255,255,255,.05); }
 
+/* boot checklist (first-launch) */
+.intro__checks { display: inline-flex; flex-direction: column; gap: 2px; text-align: left; margin-top: 6px; min-width: 320px; }
+.boot-check { display: flex; align-items: center; gap: 14px; padding: 11px 14px; border-radius: 12px; opacity: 0; transform: translateY(8px); transition: opacity .5s var(--ease-out), transform .5s var(--ease-out); }
+.boot-check.in { opacity: 1; transform: none; }
+.boot-check__ic { width: 22px; height: 22px; flex: none; display: grid; place-items: center; position: relative; }
+.boot-check__spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(255,255,255,.16); border-top-color: var(--brand); animation: spin .8s linear infinite; }
+.boot-check__tick { width: 22px; height: 22px; border-radius: 50%; background: var(--ok); display: grid; place-items: center; opacity: 0; transform: scale(.5); transition: opacity .3s var(--ease), transform .35s var(--spring); position: absolute; }
+.boot-check__tick svg { width: 12px; height: 12px; stroke: #06231b; stroke-width: 2.6; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.boot-check__warn { width: 22px; height: 22px; border-radius: 50%; background: var(--warn); display: grid; place-items: center; opacity: 0; transform: scale(.5); transition: opacity .3s var(--ease), transform .35s var(--spring); position: absolute; }
+.boot-check__warn svg { width: 12px; height: 12px; stroke: #2a1c05; stroke-width: 2.6; fill: none; stroke-linecap: round; }
+.boot-check.ok .boot-check__spin { opacity: 0; }
+.boot-check.ok .boot-check__tick { opacity: 1; transform: none; }
+.boot-check.warn .boot-check__spin { opacity: 0; }
+.boot-check.warn .boot-check__warn { opacity: 1; transform: none; }
+.boot-check__name { font-size: 15px; font-weight: 300; color: rgba(255,255,255,.92); flex: 1; }
+.boot-check__state { font-size: 12px; color: rgba(255,255,255,.4); letter-spacing: .03em; }
+.boot-check.ok .boot-check__state { color: var(--ok); }
+.boot-check.warn .boot-check__state { color: var(--warn); }
+
+/* ============================================================================
+   Modal / recovery dialog — native-feeling, never a browser
+   ========================================================================== */
+.modal-host { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; background: rgba(0,0,0,.55); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); animation: modal-fade .3s var(--ease) both; }
+@keyframes modal-fade { from { opacity: 0; } to { opacity: 1; } }
+.modal { width: min(440px, 90vw); background: linear-gradient(180deg, var(--bg-2), var(--bg-1)); border: 1px solid var(--line-2); border-radius: var(--r-l); box-shadow: var(--shadow-2); padding: 30px; animation: modal-rise .45s var(--spring) both; }
+@keyframes modal-rise { from { opacity: 0; transform: translateY(18px) scale(.97); } to { opacity: 1; transform: none; } }
+.modal__ic { width: 52px; height: 52px; border-radius: 15px; display: grid; place-items: center; margin-bottom: 18px; }
+.modal__ic svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.modal__ic--warn { background: var(--warn-soft); color: var(--warn); }
+.modal__ic--bad { background: var(--bad-soft); color: var(--bad); }
+.modal__ic--ok { background: var(--ok-soft); color: var(--ok); }
+.modal__title { font-size: 19px; font-weight: 600; color: var(--ink-0); margin: 0 0 8px; letter-spacing: -.2px; }
+.modal__msg { font-size: 14px; color: var(--ink-2); line-height: 1.6; margin: 0 0 24px; font-weight: 350; }
+.modal__actions { display: flex; flex-direction: column; gap: 9px; }
+.modal__actions .btn { justify-content: center; width: 100%; padding: 13px; }
+
 /* utilities */
 .mono { font-family: var(--mono); font-size: 12.5px; }
 .spread { display: flex; align-items: center; justify-content: space-between; }
