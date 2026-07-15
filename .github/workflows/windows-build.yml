@@ -10,6 +10,8 @@ name: Windows build & validation
 on:
   push:
     branches: ["claude/**", "master", "main"]
+    # Doc-only pushes don't need the (minutes-expensive) Windows build.
+    paths-ignore: ["**/*.md", "docs/**"]
   pull_request:
     branches: ["master", "main"]
   workflow_dispatch:

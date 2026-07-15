@@ -7,6 +7,12 @@ each decision lives in the [ADRs](adr/README.md).
 
 **Legend:** ✅ done · 🟡 in progress · ⬜ planned
 
+> **Status (2026-07-15):** the Windows CI pipeline builds `ValkyrieSetup.exe`
+> (48.87 MB) and passes the full install → service → upgrade → uninstall
+> validation on `windows-latest` with **0 hard failures**. Phases 0–7 are
+> complete; remaining items are release-only (Authenticode/MSI/Nuitka) and a
+> VM-lab reboot matrix.
+
 ---
 
 ## Phase 0 — Analysis & design ✅
@@ -84,12 +90,12 @@ Runs live in CI via `packaging/validate.ps1` on `windows-latest`:
 | — | Executables run Python-free (CLI/updater/service) | ✅ `smoke_test.ps1` + validate |
 | — | Full reboot + multi-version upgrade→rollback in a VM lab | 🟡 beyond a single CI job |
 
-## Phase 6 — Benchmarks ✅ (harness) / 🟡 (numbers land per build)
+## Phase 6 — Benchmarks ✅
 
-`packaging/benchmark.ps1` measures installer size, install time, service
-startup, service RSS/CPU, and CLI cold start on the runner; results upload as the
-`reports` artifact and populate [PERFORMANCE.md](PERFORMANCE.md). Targets in
-ADR-0002 / PERFORMANCE.md; Nuitka comparison still ⬜.
+`packaging/benchmark.ps1` measures on the runner; results upload as the `reports`
+artifact and populate [PERFORMANCE.md](PERFORMANCE.md). First green build (run #2):
+installer **48.87 MB**, install **3 s**, service startup **0.6 s**, service RSS
+**25.6 MB**, CLI cold start **88 ms** — all inside target. Nuitka comparison still ⬜.
 
 ## Phase 7 — Windows integration ✅
 

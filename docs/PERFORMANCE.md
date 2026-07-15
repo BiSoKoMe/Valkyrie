@@ -37,18 +37,25 @@ commercial endpoint agents:
 
 ## Latest results
 
-_Populated from the CI `reports` artifact of the most recent successful Windows
-build. Until the first green build lands, this table is intentionally empty
-rather than filled with invented numbers._
+Measured by `packaging/benchmark.ps1` on the first fully-green Windows build
+(`windows-latest`, Python 3.11.9, run #2, commit `e73ee93`). Every number is
+comfortably inside its target.
 
-| Metric | Value | Build |
-|--------|-------|-------|
-| Installer size | _pending_ | — |
-| Installed size | _pending_ | — |
-| Install time | _pending_ | — |
-| Service startup | _pending_ | — |
-| Service RSS | _pending_ | — |
-| CLI cold start | _pending_ | — |
+| Metric | Value | Target | Verdict |
+|--------|-------|--------|---------|
+| Installer size | **48.87 MB** | ≤ ~80 MB | ✅ |
+| Installed size | 88.83 MB | — | (shared runtime, four exes) |
+| Install time | **3 s** | ≤ ~30 s | ✅ |
+| Service startup | **0.6 s** | ≤ ~5 s | ✅ (vs. 30 s SCM window) |
+| Service RSS (RAM) | **25.6 MB** | modest | ✅ |
+| Service CPU (first 2 s) | 0.08 s | — | negligible |
+| CLI cold start (median/5) | **88 ms** | ≈ interpreter start | ✅ (one-dir, no unpack) |
+
+The 48.87 MB single-file installer is far smaller than a typical commercial
+endpoint agent, the sub-second service start beats the SCM's 30 s timeout with
+huge margin, and the 88 ms CLI cold start confirms the one-dir packaging choice
+(no per-launch `%TEMP%` unpack). Numbers refresh on every green build via the
+`reports` artifact.
 
 ## Notes on packaging choices that affect these numbers
 
