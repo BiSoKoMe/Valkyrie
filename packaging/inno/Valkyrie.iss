@@ -77,15 +77,18 @@ Name: "{commonappdata}\{#AppName}\Quarantine"; Permissions: admins-full
 Name: "{commonappdata}\{#AppName}\ThreatIntel"; Permissions: admins-full
 
 [Icons]
+; One app. Every shortcut opens the native desktop application — never a browser.
 Name: "{group}\Valkyrie"; Filename: "{app}\ValkyrieUI.exe"
-Name: "{group}\Valkyrie Dashboard"; Filename: "{app}\ValkyrieUI.exe"; Parameters: "--open"
 Name: "{group}\Uninstall Valkyrie"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Valkyrie"; Filename: "{app}\ValkyrieUI.exe"; Tasks: launchui
 
 [Registry]
-; Launch the tray UI at user logon (per current user).
+; At logon the service (registered below, auto-start) is already protecting the
+; machine. We start the desktop app to the *tray* only (--tray): the tray icon
+; appears, protection is already on, and the window opens only when the user asks
+; for it — the behaviour of commercial security software.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; \
-  ValueType: string; ValueName: "Valkyrie"; ValueData: """{app}\ValkyrieUI.exe"""; \
+  ValueType: string; ValueName: "Valkyrie"; ValueData: """{app}\ValkyrieUI.exe"" --tray"; \
   Flags: uninsdeletevalue; Tasks: launchui
 
 [Run]

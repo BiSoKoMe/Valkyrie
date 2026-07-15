@@ -21,7 +21,10 @@ dependencies = [
 # Installed into the frozen build; not required for the CLI to run from source.
 [project.optional-dependencies]
 service = ["fastapi>=0.100", "uvicorn>=0.23", "cryptography>=41.0"]
-ui = ["pystray>=0.19", "Pillow>=10.0"]
+# ValkyrieUI renders the desktop SPA in a native OS webview (pywebview → Edge
+# WebView2 on Windows) and shows a tray icon (pystray). All are optional: the UI
+# degrades to the system browser if the webview toolkit is unavailable.
+ui = ["pywebview>=5.0", "pystray>=0.19", "Pillow>=10.0"]
 win = ["pywin32>=306; sys_platform == 'win32'"]
 package = ["pyinstaller>=6.0"]
 dev = ["pytest>=7.4"]

@@ -50,11 +50,27 @@ _candidate_datas = [
     (os.path.join(REPO_ROOT, "valkyrie_rules.yaml"), "."),
     (os.path.join(REPO_ROOT, "blocklists"), "blocklists"),
 ]
+
+# The native desktop UI is a directory of static files (HTML/CSS/JS). Ship every
+# file under valkyrie/web/app so ValkyrieUI.exe can render it from disk and the
+# engine can serve it at /app for the browser fallback. Enumerated (not a single
+# directory entry) so PyInstaller preserves the exact layout the loader expects.
+_APP_SRC = os.path.join(PKG, "web", "app")
+if os.path.isdir(_APP_SRC):
+    for _name in os.listdir(_APP_SRC):
+        _p = os.path.join(_APP_SRC, _name)
+        if os.path.isfile(_p):
+            _candidate_datas.append((_p, "valkyrie/web/app"))
+
 DATAS = [(src, dst) for (src, dst) in _candidate_datas if os.path.exists(src)]
 
 # Dynamically-imported modules PyInstaller cannot see by static analysis.
+# ``webview`` (pywebview) is the native window host for ValkyrieUI; its platform
+# backends (Edge WebView2 via winforms) are imported dynamically, so collect the
+# whole package. It is optional — the UI degrades to the browser without it — so
+# a missing package must not fail the freeze.
 HIDDEN = []
-for pkg in ("uvicorn", "fastapi", "starlette", "dns", "pystray", "PIL"):
+for pkg in ("uvicorn", "fastapi", "starlette", "dns", "pystray", "PIL", "webview"):
     try:
         HIDDEN += collect_submodules(pkg)
     except Exception:

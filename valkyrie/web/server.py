@@ -350,6 +350,30 @@ def create_app(ctx: Optional[AppContext] = None):
     async def serve_dashboard():
         return FileResponse(_WEB_DIR / "dashboard.html", media_type="text/html")
 
+    # ── Native desktop SPA (also served here for the browser fallback) ──
+    # ValkyrieUI.exe normally renders these files inside a native webview. When
+    # the webview toolkit is unavailable the UI opens this same bundle in the
+    # browser, where serving it same-origin lets its fetch()/WebSocket calls
+    # reach /api and /ws without any CORS relaxation. This is a static-file
+    # route only — no engine logic lives in the UI.
+    _APP_DIR = _WEB_DIR / "app"
+
+    @app.get("/app", include_in_schema=False)
+    async def serve_app():
+        return FileResponse(_APP_DIR / "index.html", media_type="text/html")
+
+    @app.get("/app/{asset:path}", include_in_schema=False)
+    async def serve_app_asset(asset: str):
+        # Resolve inside _APP_DIR only — reject any path that escapes the bundle.
+        target = (_APP_DIR / asset).resolve()
+        try:
+            target.relative_to(_APP_DIR.resolve())
+        except ValueError:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        if not target.is_file():
+            return JSONResponse({"error": "not found"}, status_code=404)
+        return FileResponse(target)
+
     @app.get("/api/stats")
     async def get_stats():
         if state.store is None:
