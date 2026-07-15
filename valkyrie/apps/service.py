@@ -160,6 +160,39 @@ def _service_exists() -> bool:
     return get_service_status() != "not installed"
 
 
+# Security descriptor granting the *interactive* user (IU) the right to START
+# and STOP this one service, on top of the standard LocalSystem/Administrators
+# access. This is what lets the unelevated desktop UI toggle protection with no
+# UAC prompt — exactly like a commercial security product's tray switch — while
+# still denying that right to network/batch logons and to other services. See
+# ADR-0023 for the rationale and the exact ACE breakdown.
+#
+#   (A;;CCLCSWRPWPDTLOCRRC;;;SY)   LocalSystem — full service control
+#   (A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)  Administrators — full control
+#   (A;;CCLCSWLOCRRC;;;IU)         Interactive users — query/enumerate (default)
+#   (A;;CCLCSWLOCRRC;;;SU)         Service logon users — query (default)
+#   (A;;RPWP;;;IU)                 Interactive users — START (RP) + STOP (WP)  ← added
+#   S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)  audit failures (default SACL)
+_SERVICE_SDDL_WITH_USER_CONTROL = (
+    "D:"
+    "(A;;CCLCSWRPWPDTLOCRRC;;;SY)"
+    "(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)"
+    "(A;;CCLCSWLOCRRC;;;IU)"
+    "(A;;CCLCSWLOCRRC;;;SU)"
+    "(A;;RPWP;;;IU)"
+    "S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)"
+)
+
+
+def _grant_interactive_service_control() -> int:
+    """Let the logged-on user start/stop the service without elevation.
+
+    Best-effort: a failure here only means the tray toggle will need a UAC
+    prompt, so it must never fail the install. Returns the ``sc`` exit code.
+    """
+    return _sc("sdset", SERVICE_NAME, _SERVICE_SDDL_WITH_USER_CONTROL)
+
+
 def _service_binpath() -> str:
     """The command the SCM launches for the service.
 
@@ -210,6 +243,8 @@ def control(action: str) -> int:
                 "actions=", "restart/5000/restart/10000/restart/30000")
             _sc("description", SERVICE_NAME,
                 "Valkyrie endpoint protection engine.")
+            # Allow the unelevated desktop UI to toggle protection (ADR-0023).
+            _grant_interactive_service_control()
         return rc
     if action == "uninstall":
         _sc("stop", SERVICE_NAME)

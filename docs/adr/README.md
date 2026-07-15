@@ -10,9 +10,10 @@ Rust accelerator, telemetry, application-trust engine, and the single-app
 `Valkyrie.exe` build). They are the files numbered `0001`–`0016` in this
 directory.
 
-ADRs **0017–0022** (below) cover the **native-Windows deployment** layer — how
+ADRs **0017–0023** (below) cover the **native-Windows deployment** layer — how
 the source tree becomes a `ValkyrieSetup.exe` with a multi-process
-service/UI/CLI/updater split. This layer is complementary to ADR-0016's
+service/UI/CLI/updater split, and how the UI becomes a polished native desktop
+application (ADR-0023). This layer is complementary to ADR-0016's
 single-exe build: 0016 produces a lightweight all-in-one `Valkyrie.exe`, while
 0017–0022 produce the full commercial installer around the same engine (see
 ADR-0017 for how the two relate).
@@ -25,6 +26,7 @@ ADR-0017 for how the two relate).
 | [0020](0020-filesystem-layout-and-data-relocation.md) | Filesystem layout & data relocation | Accepted |
 | [0021](0021-update-mechanism.md) | Signed update mechanism | Accepted |
 | [0022](0022-windows-integration-and-ci-build.md) | Windows integration & CI build/validation pipeline | Accepted |
+| [0023](0023-desktop-application-shell.md) | Native desktop application shell & zero-friction lifecycle | Accepted |
 
 The end-to-end plan that sequences the deployment work (0017–0022) is in
 [`../DEPLOYMENT_ROADMAP.md`](../DEPLOYMENT_ROADMAP.md). Operational how-tos:

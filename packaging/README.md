@@ -57,6 +57,8 @@ iscc /DAppVersion=<version> packaging/inno/Valkyrie.iss
 ```
 ValkyrieService.exe     ValkyrieUI.exe     ValkyrieCLI.exe     ValkyrieUpdater.exe
 _internal/              shared CPython runtime + libraries (the "runtime\")
+valkyrie/web/app/       the native desktop UI bundle (HTML/CSS/JS) rendered by
+                        ValkyrieUI.exe in a webview (ADR-0023)
 resources...            dashboards, default rules, blocklists
 ```
 

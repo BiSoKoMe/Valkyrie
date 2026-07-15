@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+  <title>Valkyrie</title>
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <!-- Ambient background: slow-drifting light so the black never feels flat. -->
+  <div class="ambient" aria-hidden="true">
+    <div class="ambient__glow ambient__glow--a"></div>
+    <div class="ambient__glow ambient__glow--b"></div>
+    <div class="ambient__grain"></div>
+  </div>
+
+  <!-- ───────────────── Custom frameless title bar ───────────────── -->
+  <header class="titlebar">
+    <div class="titlebar__drag pywebview-drag-region">
+      <span class="wordmark">
+        <svg class="mark" viewBox="0 0 32 32" width="18" height="18" aria-hidden="true">
+          <use href="#valkyrie-mark" />
+        </svg>
+        <span class="wordmark__text">Valkyrie</span>
+      </span>
+      <span class="titlebar__state" id="titlebarState" data-state="off">
+        <span class="dot"></span><span id="titlebarStateText">Protection off</span>
+      </span>
+    </div>
+    <div class="titlebar__controls">
+      <button class="wbtn" id="winMinimize" title="Minimize" aria-label="Minimize">
+        <svg viewBox="0 0 12 12" width="11" height="11"><line x1="2.5" y1="6" x2="9.5" y2="6"/></svg>
+      </button>
+      <button class="wbtn wbtn--close" id="winClose" title="Close to tray" aria-label="Close to tray">
+        <svg viewBox="0 0 12 12" width="11" height="11"><line x1="3" y1="3" x2="9" y2="9"/><line x1="9" y1="3" x2="3" y2="9"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- ───────────────── Shell: sidebar rail + page canvas ───────────────── -->
+  <div class="shell">
+    <nav class="rail" id="rail" aria-label="Primary">
+      <!-- items injected by app.js so icons + routing stay in one place -->
+    </nav>
+
+    <main class="canvas" id="canvas">
+      <div class="page-host" id="pageHost"><!-- active page mounts here --></div>
+    </main>
+  </div>
+
+  <!-- Toast host for calm, transient notifications -->
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <!-- ───────────────── First-launch cinematic introduction ───────────────── -->
+  <div class="intro" id="intro" hidden>
+    <canvas class="intro__canvas" id="introCanvas" aria-hidden="true"></canvas>
+    <div class="intro__stage">
+      <div class="intro__mark" id="introMark">
+        <svg viewBox="0 0 32 32" width="88" height="88" aria-hidden="true"><use href="#valkyrie-mark" /></svg>
+      </div>
+      <div class="intro__lines" id="introLines"></div>
+    </div>
+    <button class="intro__skip" id="introSkip">Skip</button>
+  </div>
+
+  <!-- Shared SVG symbols (single source for the mark + all rail icons) -->
+  <svg width="0" height="0" class="svg-defs" aria-hidden="true">
+    <defs>
+      <!-- The Valkyrie mark: an upswept shield formed by two wings. -->
+      <symbol id="valkyrie-mark" viewBox="0 0 32 32">
+        <path d="M16 3 L27 8 V15 C27 22 22 27 16 29.5 C10 27 5 22 5 15 V8 Z"
+              fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" opacity="0.55"/>
+        <path d="M16 9 L16 23 M16 12 L10.5 15 M16 12 L21.5 15 M16 16 L12.5 18 M16 16 L19.5 18"
+              fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
+      <symbol id="i-overview" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="2.4"/></symbol>
+      <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 4 15 2.5-9H21"/></symbol>
+      <symbol id="i-privacy" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 7.5-7 9-4-1.5-7-4-7-9V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+      <symbol id="i-apps" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/></symbol>
+      <symbol id="i-network" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M3.8 12h16.4M12 3.8c2.6 2.3 2.6 13.9 0 16.4M12 3.8c-2.6 2.3-2.6 13.9 0 16.4"/></symbol>
+      <symbol id="i-threats" viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.5 8-8 9.5C7.5 20 4 17 4 12V7z"/><path d="M12 8.5v4.5M12 15.6v.1"/></symbol>
+      <symbol id="i-firewall" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9 4.5v5M15 9.5v5M9 14.5v5"/></symbol>
+      <symbol id="i-identity" viewBox="0 0 24 24"><circle cx="12" cy="9" r="3.5"/><path d="M5.5 19.5c1-3.6 4-5 6.5-5s5.5 1.4 6.5 5"/></symbol>
+      <symbol id="i-updates" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v4h-4"/></symbol>
+      <symbol id="i-logs" viewBox="0 0 24 24"><path d="M6 3.5h9l4 4v13H6z"/><path d="M14 3.5v4h4M9 12h6M9 15.5h6"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M4.6 8l1.9 1.1M17.5 14.9l1.9 1.1M4.6 16l1.9-1.1M17.5 9.1l1.9-1.1"/></symbol>
+      <symbol id="i-about" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M12 11v5"/><circle cx="12" cy="8" r="0.6" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-block" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M6.2 6.2l11.6 11.6"/></symbol>
+      <symbol id="i-allow" viewBox="0 0 24 24"><path d="M4.5 12.5l4.5 4.5 10-11"/></symbol>
+      <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 21V4M6 5h11l-2 3 2 3H6"/></symbol>
+      <symbol id="i-clean" viewBox="0 0 24 24"><path d="M8 3l1.5 4L14 8.5 9.5 10 8 14l-1.5-4L2 8.5 6.5 7z"/><path d="M17 13l.9 2.4L20 16l-2.1.8L17 19l-.9-2.2L14 16l2.1-.6z"/></symbol>
+    </defs>
+  </svg>
+
+  <script src="mock.js"></script>
+  <script src="intro.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

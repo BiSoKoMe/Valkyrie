@@ -4,6 +4,29 @@
 
 ---
 
+## Install in one click — the Valkyrie app
+
+> **Just want to use Valkyrie?** Download **`ValkyrieSetup.exe`** and double-click
+> it. That's the whole install. It sets up the protection service, the desktop
+> app, the updater and the CLI, configures Windows startup and service recovery,
+> and starts protecting immediately — **no Python, no Git, no terminal, no
+> PowerShell, no batch files, no browser.**
+>
+> When it finishes, the **Valkyrie desktop app** opens, introduces itself, and
+> shows one large control. Protection is already on; the control is there for
+> when you want to pause it. Close the window and protection keeps running in the
+> background — the tray icon stays. That's it.
+>
+> How the app is built (native webview shell, the zero-friction start sequence,
+> and how it drives the service) is documented in
+> **[ADR-0023](docs/adr/0023-desktop-application-shell.md)**; how to build the
+> installer is in **[packaging/README.md](packaging/README.md)**.
+>
+> The rest of this document covers **running Valkyrie from source** (for
+> developers and for router deployments). None of it is needed to use the app.
+
+---
+
 ## 1. What is Valkyrie
 
 Valkyrie is a bouncer for your internet connection. Every app on your computer constantly makes hidden connections to advertisers, trackers, and data brokers — Valkyrie sits at the door and turns away the ones that are just there to watch you, while letting the traffic you actually want through. It runs quietly in the background and has no noticeable effect on normal browsing: pages load the same, your apps work the same. You just stop being followed.
@@ -260,18 +283,34 @@ Valkyrie\
 
 ---
 
-## 11. Packaged Windows product (in progress)
+## 11. Packaged Windows product — the native desktop app
 
-Valkyrie is being packaged to install and run like commercial security software
-— a single `ValkyrieSetup.exe`, no Python/Git/terminal required, a background
-Windows service that starts at boot, and a desktop tray app. The engine and
-security architecture are unchanged; this is a deployment layer on top.
+Valkyrie installs and runs like commercial security software — a single
+`ValkyrieSetup.exe`, no Python/Git/terminal required, a background Windows
+service that starts at boot, and a **native desktop application** (not a
+browser). The engine and security architecture are unchanged; this is a
+deployment + presentation layer on top.
 
-- **Architecture & decisions:** [`docs/adr/`](docs/adr/README.md) (ADR-0017…0022)
+**The experience.** Install → the app opens → a short cinematic introduction →
+a home screen with one large circular **START/STOP** control. Press it and the
+app starts the protection service itself (no scripts), waits until the engine is
+healthy, and the control turns to **STOP** as the protection modules come online
+one by one. A minimal icon sidebar leads to Overview, Activity, Privacy,
+Applications, Network, Threats, Firewall, Identity, Updates, Logs, Settings and
+About — all driven live from the engine over the existing loopback API. The
+design language is black/graphite glass with thin type and 60fps motion; there
+are no Windows buttons, no neon, no clutter.
+
+- **Desktop app architecture:** [ADR-0023](docs/adr/0023-desktop-application-shell.md)
+  (native webview shell, zero-friction lifecycle, service-control ACL)
+- **Deployment architecture:** [`docs/adr/`](docs/adr/README.md) (ADR-0017…0022)
 - **Roadmap & status:** [`docs/DEPLOYMENT_ROADMAP.md`](docs/DEPLOYMENT_ROADMAP.md)
 - **Build the installer:** [`packaging/README.md`](packaging/README.md)
 
 The four shipped executables map to `valkyrie/apps/`:
-`ValkyrieService.exe` (engine host), `ValkyrieUI.exe` (tray), `ValkyrieCLI.exe`
-(`valkyrie status|scan|doctor|…`), and `ValkyrieUpdater.exe` (signed updates).
-Developer workflow (`python -m valkyrie`, repo-local `data/`) is unchanged.
+`ValkyrieService.exe` (engine host), `ValkyrieUI.exe` (**native desktop app +
+tray**), `ValkyrieCLI.exe` (`valkyrie status|scan|doctor|…`), and
+`ValkyrieUpdater.exe` (signed updates). The desktop UI itself is a bundle of
+static files under `valkyrie/web/app/` rendered in a native OS webview; it
+contains no engine and talks only to the service. Developer workflow
+(`python -m valkyrie`, repo-local `data/`) is unchanged.
