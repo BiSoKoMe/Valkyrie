@@ -1,4 +1,4 @@
-# ADR-0002 — Python packaging technology
+# ADR-0018 — Python packaging technology
 
 - **Status:** Accepted
 - **Date:** 2026-07-14
@@ -6,7 +6,7 @@
 ## Context
 
 The user must download and run **one** file with no Python, pip, Git, or
-terminal. That means the four executables from ADR-0001 must be self-contained
+terminal. That means the four executables from ADR-0017 must be self-contained
 frozen binaries that embed CPython and every dependency (psutil, dnspython,
 FastAPI/uvicorn, cryptography, pywin32, pystray/Pillow). The engine also loads
 data files (dashboards, blocklists, default rules) that must travel with the
@@ -35,7 +35,7 @@ One-dir over one-file, deliberately:
 - **Signing**: each `.exe` and the runtime are individually Authenticode-signable
   (see ADR on security). One-file is a single opaque blob.
 - **Updates**: the updater can replace only changed files (delta-friendly, see
-  ADR-0005); a one-file build forces a full re-download every time.
+  ADR-0021); a one-file build forces a full re-download every time.
 - **AV friendliness**: a signed one-dir tree with normal PE files trips fewer
   heuristics than a self-extracting one-file stub, which matters doubly for
   *security* software.

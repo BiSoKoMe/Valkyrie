@@ -59,11 +59,11 @@ huge margin, and the 88 ms CLI cold start confirms the one-dir packaging choice
 
 ## Notes on packaging choices that affect these numbers
 
-- **One-dir over one-file** (ADR-0002) trades a slightly larger on-disk install
+- **One-dir over one-file** (ADR-0018) trades a slightly larger on-disk install
   for a much faster cold start — a one-file build re-unpacks to `%TEMP%` on every
   launch, which would inflate CLI cold start and service startup.
 - **Shared runtime via `MERGE()`** keeps installed size down: one CPython for all
   four executables instead of four copies.
 - A future **Nuitka** build of the hottest binary (`ValkyrieCLI.exe`) is tracked
-  in ADR-0002; its cold-start/size comparison will be appended here to decide
+  in ADR-0018; its cold-start/size comparison will be appended here to decide
   whether the extra build cost is justified.

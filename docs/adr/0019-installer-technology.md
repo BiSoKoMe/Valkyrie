@@ -1,4 +1,4 @@
-# ADR-0003 — Installer technology
+# ADR-0019 — Installer technology
 
 - **Status:** Accepted
 - **Date:** 2026-07-14
@@ -7,7 +7,7 @@
 
 The single downloaded file is `ValkyrieSetup.exe`. It must: install the frozen
 build to `C:\Program Files\Valkyrie`; create and ACL the mutable
-`C:\ProgramData\Valkyrie` tree (ADR-0004); register `ValkyrieService` with the
+`C:\ProgramData\Valkyrie` tree (ADR-0020); register `ValkyrieService` with the
 SCM as boot-start with crash recovery; add Start-menu entries and an "Installed
 Apps" record; auto-start the tray UI at logon; and uninstall cleanly. It must run
 elevated, be code-signable, and be scriptable in CI.

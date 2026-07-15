@@ -1,4 +1,4 @@
-# ADR-0006 — Windows integration & CI build/validation pipeline
+# ADR-0022 — Windows integration & CI build/validation pipeline
 
 - **Status:** Accepted
 - **Date:** 2026-07-15

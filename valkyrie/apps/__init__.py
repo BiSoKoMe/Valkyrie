@@ -1,6 +1,6 @@
 """Valkyrie application entry points — one module per shipped executable.
 
-The installed product is deliberately multi-process (see ADR-0001). Each module
+The installed product is deliberately multi-process (see ADR-0017). Each module
 here is the ``main()`` that a frozen executable wraps:
 
     valkyrie/apps/service.py      -> ValkyrieService.exe   (Windows service; the engine)

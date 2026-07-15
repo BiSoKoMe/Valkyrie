@@ -323,7 +323,7 @@ SCAN_CACHE_TTL_HOURS:    int   = 24
 # ---------------------------------------------------------------------------
 # Web dashboard / control API
 # ---------------------------------------------------------------------------
-# Loopback by default (ADR-0001: this dashboard is also the control API the UI
+# Loopback by default (ADR-0017: this dashboard is also the control API the UI
 # and CLI talk to). It exposes live DNS/browsing history, system status, and
 # control buttons; binding 0.0.0.0 would let any device on the LAN read that
 # feed. Opt into LAN / router-wide exposure explicitly with --web-host 0.0.0.0 —

@@ -61,7 +61,7 @@ resources...            dashboards, default rules, blocklists
 ```
 
 Mutable state is **not** here — it lives in `C:\ProgramData\Valkyrie` and
-`%LOCALAPPDATA%\Valkyrie`, created and ACL'd by the installer (ADR-0004).
+`%LOCALAPPDATA%\Valkyrie`, created and ACL'd by the installer (ADR-0020).
 
 ## Release signing (required for a security product)
 
@@ -75,7 +75,7 @@ signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 ^
 
 Set the real Ed25519 release public key (`RELEASE_PUBLIC_KEY_HEX` in
 `valkyrie/updater.py`) at release time; the private key stays offline with the
-signer. See ADR-0005.
+signer. See ADR-0021.
 
 ## Notes
 

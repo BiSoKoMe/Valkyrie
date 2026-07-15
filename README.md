@@ -267,7 +267,7 @@ Valkyrie is being packaged to install and run like commercial security software
 Windows service that starts at boot, and a desktop tray app. The engine and
 security architecture are unchanged; this is a deployment layer on top.
 
-- **Architecture & decisions:** [`docs/adr/`](docs/adr/README.md) (ADR-0001…0005)
+- **Architecture & decisions:** [`docs/adr/`](docs/adr/README.md) (ADR-0017…0022)
 - **Roadmap & status:** [`docs/DEPLOYMENT_ROADMAP.md`](docs/DEPLOYMENT_ROADMAP.md)
 - **Build the installer:** [`packaging/README.md`](packaging/README.md)
 

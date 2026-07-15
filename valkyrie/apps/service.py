@@ -5,7 +5,7 @@ behavioural detection, intelligence, scanning, policy, telemetry, self-heal,
 fleet agent, and the loopback control API the UI/CLI talk to). It contains no
 desktop UI.
 
-Design (see ADR-0001):
+Design (see ADR-0017):
 
   * On Windows, when ``pywin32`` is available, we run as a real service under the
     Service Control Manager via ``win32serviceutil``. The SCM handles

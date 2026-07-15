@@ -1,4 +1,4 @@
-# ADR-0004 — Filesystem layout & data relocation
+# ADR-0020 — Filesystem layout & data relocation
 
 - **Status:** Accepted
 - **Date:** 2026-07-14

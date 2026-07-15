@@ -11,7 +11,7 @@
 ; Build (on Windows):
 ;   iscc /DAppVersion=0.2.0 packaging\inno\Valkyrie.iss
 ;
-; See ADR-0003 for why Inno Setup was chosen over WiX/NSIS/MSIX.
+; See ADR-0019 for why Inno Setup was chosen over WiX/NSIS/MSIX.
 
 #ifndef AppVersion
   #define AppVersion "0.2.0"

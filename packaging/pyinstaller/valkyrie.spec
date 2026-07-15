@@ -21,7 +21,7 @@ Build (on Windows, from the repo root):
 MERGE() makes the four executables share one dependency analysis, so they
 reference a single runtime instead of each shipping its own CPython. One-dir is
 chosen over one-file for fast cold start, per-file Authenticode signing, and
-delta-friendly updates (ADR-0002).
+delta-friendly updates (ADR-0018).
 
 Notes for PyInstaller 6.x: bytecode ``cipher`` was removed, and PYZ/COLLECT no
 longer take ``zipped_data``/``zipfiles``/``cipher`` — this spec uses the modern

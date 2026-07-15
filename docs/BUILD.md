@@ -3,6 +3,13 @@
 How the Valkyrie source tree becomes `ValkyrieSetup.exe`. The *decisions* are in
 [`adr/`](adr/README.md); this is the operational how-to.
 
+> **Two build paths coexist** (see [ADR-0017](adr/0017-deployment-and-multiprocess-architecture.md)).
+> This document covers the **four-exe installer** (`ValkyrieSetup.exe`) built via
+> `packaging/` and `.github/workflows/windows-build.yml`. The separate,
+> lightweight **single `Valkyrie.exe`** all-in-one build (ADR-0016) lives at the
+> repo root (`valkyrie.spec`, `build_exe.ps1`, `.github/workflows/build-windows-exe.yml`)
+> and is documented in [`BUILD_EXE.md`](BUILD_EXE.md).
+
 ## TL;DR
 
 ```powershell
@@ -49,7 +56,7 @@ runnable.
    reproducible; re-run after a version bump.
 2. **Freeze** — `python packaging/build.py --freeze` runs
    `pyinstaller packaging/pyinstaller/valkyrie.spec`, producing `dist/Valkyrie/`
-   with the four exes sharing one `_internal/` runtime (ADR-0002). One
+   with the four exes sharing one `_internal/` runtime (ADR-0018). One
    `MERGE()`'d analysis = one CPython for all four binaries.
 3. **Smoke test** — `pwsh packaging/smoke_test.ps1` launches each frozen exe and
    asserts it runs Python-free (catches missing hidden imports before packaging).
@@ -89,4 +96,4 @@ Between freeze and installer compile, sign each `dist/Valkyrie/*.exe`; sign
 `dist/ValkyrieSetup.exe` after compile. Set the real Ed25519 update key
 (`RELEASE_PUBLIC_KEY_HEX` in `valkyrie/updater.py`) at release time. Unsigned
 security software trips SmartScreen and AV — signing is mandatory for release,
-optional for internal/CI builds. See [adr/0005](adr/0005-update-mechanism.md).
+optional for internal/CI builds. See [ADR-0021](adr/0021-update-mechanism.md).

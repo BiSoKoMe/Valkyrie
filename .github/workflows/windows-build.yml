@@ -1,5 +1,9 @@
-name: Windows build & validation
+name: Windows installer (four-exe) build & validation
 
+# One of TWO complementary Windows build workflows (see ADR-0017):
+#   * build-windows-exe.yml -> master's single all-in-one Valkyrie.exe (ADR-0016)
+#   * this workflow         -> the four-exe ValkyrieSetup.exe installer (ADR-0017..0022)
+#
 # Builds the four executables, packages ValkyrieSetup.exe, and validates the full
 # install/service/uninstall lifecycle on a real Windows runner. Produces the
 # installer and the performance/validation reports as downloadable artifacts.

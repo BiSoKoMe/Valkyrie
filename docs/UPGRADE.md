@@ -25,7 +25,7 @@ existing install; service still registered afterward).
 ## Path B — background updater (routine/self-service)
 
 `ValkyrieUpdater.exe` (or `valkyrie update`) applies signed updates without a
-full reinstall. Pipeline (`valkyrie/apps/updater_app.py`, ADR-0005):
+full reinstall. Pipeline (`valkyrie/apps/updater_app.py`, ADR-0021):
 
 ```
 discover manifest  ->  Ed25519 verify (fail closed)  ->  version compare

@@ -2,7 +2,7 @@
 
 What `ValkyrieSetup.exe` does, and how it is validated. Source:
 [`packaging/inno/Valkyrie.iss`](../packaging/inno/Valkyrie.iss) (Inno Setup 6,
-chosen in [ADR-0003](adr/0003-installer-technology.md)).
+chosen in [ADR-0019](adr/0019-installer-technology.md)).
 
 ## User experience
 
@@ -25,7 +25,7 @@ fleets: `ValkyrieSetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART`.
 | **Elevation** | `PrivilegesRequired=admin`; requested once, at launch |
 
 Mutable data is deliberately **never** written under Program Files
-([ADR-0004](adr/0004-filesystem-layout-and-data-relocation.md)).
+([ADR-0020](adr/0020-filesystem-layout-and-data-relocation.md)).
 
 ## Uninstall
 

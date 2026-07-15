@@ -1,6 +1,6 @@
 """ValkyrieUpdater.exe — the background/standalone updater.
 
-Runs independently of the service (see ADR-0005). Its job is to move the product
+Runs independently of the service (see ADR-0021). Its job is to move the product
 from version N to N+1 *safely*, which for security software means: never trust an
 unsigned or tampered payload, and never leave the machine in a half-updated
 state.
@@ -277,7 +277,7 @@ def apply_update(manifest: UpdateManifest, hooks: ApplyHooks,
                  health_retries: int = 5,
                  health_delay: float = 1.0) -> ApplyResult:
     """Download, verify, stage, atomically swap, health-check, and roll back on
-    failure. This is the crash-safe core of ADR-0005.
+    failure. This is the crash-safe core of ADR-0021.
 
     Every step that can fail does so *before* the swap, except the health check
     — and a failed health check triggers an automatic rollback to the retained

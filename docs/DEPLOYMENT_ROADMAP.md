@@ -19,9 +19,9 @@ each decision lives in the [ADRs](adr/README.md).
 
 | Step | Deliverable | Status |
 |------|-------------|--------|
-| 1 | Analyse existing repository | ✅ (findings summarised in ADR-0001/0004) |
-| 2 | Design deployment architecture | ✅ ADR-0001 |
-| 3 | ADRs | ✅ ADR-0001…0005 |
+| 1 | Analyse existing repository | ✅ (findings summarised in ADR-0017/0004) |
+| 2 | Design deployment architecture | ✅ ADR-0017 |
+| 3 | ADRs | ✅ ADR-0017…0005 |
 | 4 | Implementation roadmap | ✅ this document |
 
 **Key findings:** monolithic single-process engine + browser dashboard; mutable
@@ -34,9 +34,9 @@ packaging layout reserves a `rust\` slot but requires nothing there).
 
 | Item | Status | Where |
 |------|--------|-------|
-| OS-aware filesystem layout (ProgramData/LocalAppData) | ✅ | `valkyrie/platform_paths.py`; `config.py` wired; ADR-0004 |
+| OS-aware filesystem layout (ProgramData/LocalAppData) | ✅ | `valkyrie/platform_paths.py`; `config.py` wired; ADR-0020 |
 | `apps/` entry points: service, ui, cli, updater | ✅ | `valkyrie/apps/` |
-| Loopback IPC client | ✅ | `valkyrie/ipc.py`; ADR-0001 |
+| Loopback IPC client | ✅ | `valkyrie/ipc.py`; ADR-0017 |
 | ValkyrieCLI (status/scan/update/logs/doctor/diagnostics/quarantine/service) | ✅ | `valkyrie/apps/cli.py` |
 | ValkyrieService host (reuses engine; loopback bind; SCM wrapper + recovery) | ✅ | `valkyrie/apps/service.py` |
 | ValkyrieUI tray shell (engine-free) | ✅ | `valkyrie/apps/ui.py` |
@@ -63,7 +63,7 @@ packaging layout reserves a `rust\` slot but requires nothing there).
 | Inno Setup script → `ValkyrieSetup.exe` | ✅ | `packaging/inno/Valkyrie.iss` |
 | ProgramData creation + ACLs, service register+recovery, logon UI, Start menu, Installed-Apps, stable AppId | ✅ | `Valkyrie.iss` |
 | Compile with `iscc` on Windows | ✅ automated | CI job `Build installer` |
-| Secondary MSI (WiX) for enterprise/Intune | ⬜ | ADR-0003 follow-up |
+| Secondary MSI (WiX) for enterprise/Intune | ⬜ | ADR-0019 follow-up |
 
 ## Phase 4 — Automatic updates ✅ (core) / 🟡 (release wiring)
 
@@ -72,7 +72,7 @@ packaging layout reserves a `rust\` slot but requires nothing there).
 | Signed manifest verify (Ed25519, fail-closed) | ✅ `valkyrie/updater.py` (tested) |
 | Discover / compare / inert-without-channel | ✅ `updater_app.check/run` |
 | Full apply: download → SHA-256 → stage → stop → promote → start → health → rollback | ✅ `updater_app.apply_update` (unit-tested with injected hooks) |
-| Per-file delta manifest | ⬜ ADR-0005 follow-up |
+| Per-file delta manifest | ⬜ ADR-0021 follow-up |
 | Release signing pipeline (inject real key, sign exes + setup) | ⬜ (protected/self-hosted runner) |
 
 ## Phase 5 — Validation ✅ (automated on real Windows) / 🟡 (VM lab)

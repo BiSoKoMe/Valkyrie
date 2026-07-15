@@ -1,8 +1,21 @@
-# ADR-0001 — Deployment & multi-process architecture
+# ADR-0017 — Deployment & multi-process architecture
 
 - **Status:** Accepted
 - **Date:** 2026-07-14
 - **Supersedes:** the single-process `python -m valkyrie` + `.bat`/NSSM deployment
+- **Relates to:** [ADR-0016](0016-single-app-valkyrie-exe.md) (single-app `Valkyrie.exe`)
+
+## Relationship to ADR-0016
+
+ADR-0016 introduced a single `Valkyrie.exe` that runs the whole stack in one
+process — a lightweight, all-in-one build ideal for quick/portable use and for
+developers. This ADR does **not** replace it; it adds the **commercial-installer**
+deployment on top of the same engine: a multi-process service/UI/CLI/updater
+split (below) packaged as `ValkyrieSetup.exe`. Both build paths coexist and are
+each produced by exactly one CI workflow (0016 → `build-windows-exe.yml`;
+0017–0022 → `windows-build.yml`). Choose the single exe when you want one file
+that just runs; choose the installer when you want a boot-start Windows service
+with a tray app, updater, and clean install/uninstall.
 
 ## Context
 

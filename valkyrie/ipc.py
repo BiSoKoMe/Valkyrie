@@ -6,7 +6,7 @@ service over a loopback HTTP control channel — the same FastAPI surface the
 service already hosts (``valkyrie/web/server.py``). This module is the client
 half of that boundary.
 
-Transport choice (see ADR-0001): a loopback HTTP+JSON API rather than a named
+Transport choice (see ADR-0017): a loopback HTTP+JSON API rather than a named
 pipe or Unix socket. Reasons:
 
   * the service already exposes exactly this API for the dashboard, so we reuse

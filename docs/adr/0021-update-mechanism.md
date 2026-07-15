@@ -1,4 +1,4 @@
-# ADR-0005 — Signed update mechanism
+# ADR-0021 — Signed update mechanism
 
 - **Status:** Accepted
 - **Date:** 2026-07-14
@@ -49,7 +49,7 @@ restarted (SCM auto-recovery also covers a crash mid-restart).
 
 ## Delta / bandwidth
 
-One-dir builds (ADR-0002) make deltas natural: only changed files in the version
+One-dir builds (ADR-0018) make deltas natural: only changed files in the version
 tree need downloading. The manifest format is per-artifact today; a follow-up
 manifest revision can carry a per-file hash list to enable true delta fetch. The
 staging/promote/rollback bookkeeping is already file-granular.
@@ -65,7 +65,7 @@ enterprise/air-gapped story and needs no separate code path.
 
 | Option | Verdict |
 |--------|---------|
-| MSIX auto-update | Rejected with MSIX itself (ADR-0003) — sandbox unfit for the service/driver |
+| MSIX auto-update | Rejected with MSIX itself (ADR-0019) — sandbox unfit for the service/driver |
 | In-service self-update | Rejected — a process replacing its own running binary is unreliable; also couples update failures to protection uptime |
 | Unsigned "download newest and run" | Rejected outright — this is the exact channel-compromise threat; the whole design exists to prevent it |
 | **Standalone signed updater with staged atomic swap + rollback (chosen)** | Crash-safe, reversible, offline-capable, reuses the tested verification core | Chosen |
