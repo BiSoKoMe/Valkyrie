@@ -86,6 +86,9 @@ class Store:
         """
         self._db_path = db_path
         self._ram_uri = ram_uri          # non-empty → RAM mode
+        # RAM mode only: one connection held open for the Store's lifetime so the
+        # shared in-memory database is never discarded (see start()).
+        self._keepalive: Optional[sqlite3.Connection] = None
         self._queue: queue.Queue = queue.Queue(maxsize=STORE_QUEUE_SIZE)
         self._writer_thread = threading.Thread(
             target=self._writer_loop, daemon=True, name="store-writer"
@@ -101,6 +104,17 @@ class Store:
 
     def start(self) -> None:
         """Initialise schema and start background writer."""
+        # A shared in-memory database (RAM mode, ``file::memory:?cache=shared``)
+        # lives only while at least one connection to it is open — the moment the
+        # last connection closes, SQLite discards the database, tables and all.
+        # ``_init_schema()`` and ``_writer_loop()`` each open their own
+        # connection at different times; without a connection held open across
+        # that gap the freshly-created schema can be destroyed between them,
+        # surfacing as ``no such table: events`` in the writer. Holding one
+        # keepalive connection for the Store's lifetime closes that race. It is a
+        # no-op for the on-disk path, where the database persists regardless.
+        if self._ram_uri:
+            self._keepalive = self._connect()
         self._init_schema()
         self._writer_thread.start()
 
@@ -108,6 +122,11 @@ class Store:
         """Drain the queue and shut down cleanly."""
         self._queue.put(None)           # sentinel
         self._writer_thread.join(timeout=5)
+        if self._keepalive is not None:
+            try:
+                self._keepalive.close()
+            finally:
+                self._keepalive = None
 
     # ------------------------------------------------------------------
     # Public write API (non-blocking)
