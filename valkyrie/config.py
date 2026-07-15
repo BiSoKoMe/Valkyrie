@@ -292,9 +292,13 @@ SCAN_CACHE_TTL_HOURS:    int   = 24
 # NOTE: RATE_MAX_QUERIES is defined once under "Behavioral heuristics" above.
 
 # ---------------------------------------------------------------------------
-# Web dashboard
+# Web dashboard / control API
 # ---------------------------------------------------------------------------
-WEB_HOST = "0.0.0.0"
+# In the installed/portable product the dashboard is the loopback control API
+# the UI/CLI talk to (ADR-0001), so it must bind 127.0.0.1 — never a routable
+# interface. Only a developer checkout keeps the historical 0.0.0.0 bind (handy
+# for reaching the dashboard from another device on the dev LAN).
+WEB_HOST = "127.0.0.1" if DEPLOY_MODE in ("installed", "portable") else "0.0.0.0"
 WEB_PORT = 8080
 
 # ---------------------------------------------------------------------------

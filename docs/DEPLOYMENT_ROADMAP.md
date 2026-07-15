@@ -39,80 +39,91 @@ packaging layout reserves a `rust\` slot but requires nothing there).
 | Extract an embeddable `engine.run(config)` (retire argv injection) | ⬜ | tracked; current reuse via `__main__.main` is tested |
 | Cooperative service shutdown signal into the engine loop | ⬜ | SCM stop currently ends the host; engine drain to be wired |
 
-## Phase 2 — Package each component ✅ (authored) / ⬜ (built on Windows)
+## Phase 2 — Package each component ✅
 
 | Item | Status | Where |
 |------|--------|-------|
-| PyInstaller one-dir spec, four exes, shared runtime | ✅ authored | `packaging/pyinstaller/valkyrie.spec` |
+| PyInstaller one-dir spec (4 exes, shared runtime, PyInstaller-6 API) | ✅ | `packaging/pyinstaller/valkyrie.spec` |
 | Frozen entry scripts | ✅ | `packaging/pyinstaller/entry_*.py` |
-| `pyproject.toml` with console entry points | ✅ | `pyproject.toml` |
-| Build orchestrator + env check | ✅ | `packaging/build.py` (`--check` passes; freeze needs Windows) |
-| Actually freeze on a Windows agent | ⬜ | CI job; see Benchmarks below |
+| Branded icon + Windows version resource | ✅ | `packaging/assets/make_assets.py`, `valkyrie.ico`, `version_info.txt` |
+| `pyproject.toml` console entry points | ✅ | `pyproject.toml` |
+| Build orchestrator + env check | ✅ | `packaging/build.py` |
+| Freeze on a Windows agent | ✅ automated | CI job `Freeze executables` + `smoke_test.ps1` |
 
-## Phase 3 — Installer ✅ (authored) / ⬜ (compiled)
+## Phase 3 — Installer ✅
 
 | Item | Status | Where |
 |------|--------|-------|
-| Inno Setup script → `ValkyrieSetup.exe` | ✅ authored | `packaging/inno/Valkyrie.iss` |
-| ProgramData creation + ACLs, service register+recovery, logon UI, Start menu | ✅ authored | `Valkyrie.iss` |
-| Compile with `iscc` on Windows | ⬜ | CI job |
+| Inno Setup script → `ValkyrieSetup.exe` | ✅ | `packaging/inno/Valkyrie.iss` |
+| ProgramData creation + ACLs, service register+recovery, logon UI, Start menu, Installed-Apps, stable AppId | ✅ | `Valkyrie.iss` |
+| Compile with `iscc` on Windows | ✅ automated | CI job `Build installer` |
 | Secondary MSI (WiX) for enterprise/Intune | ⬜ | ADR-0003 follow-up |
 
-## Phase 4 — Automatic updates 🟡
+## Phase 4 — Automatic updates ✅ (core) / 🟡 (release wiring)
 
 | Item | Status |
 |------|--------|
-| Signed manifest verify (Ed25519, fail-closed) | ✅ `valkyrie/updater.py` (pre-existing, tested) |
-| Discover/compare/inert-without-channel | ✅ `updater_app.check/run` |
-| Stage / atomic promote / rollback bookkeeping | ✅ tested |
-| Networked download + SHA-256 gate wired into apply | 🟡 helpers present; `--apply` orchestration to finish |
+| Signed manifest verify (Ed25519, fail-closed) | ✅ `valkyrie/updater.py` (tested) |
+| Discover / compare / inert-without-channel | ✅ `updater_app.check/run` |
+| Full apply: download → SHA-256 → stage → stop → promote → start → health → rollback | ✅ `updater_app.apply_update` (unit-tested with injected hooks) |
 | Per-file delta manifest | ⬜ ADR-0005 follow-up |
-| Release signing pipeline (inject real public key, sign exes + setup) | ⬜ |
+| Release signing pipeline (inject real key, sign exes + setup) | ⬜ (protected/self-hosted runner) |
 
-## Phase 5 — Test every deployment scenario ⬜ (Windows VM matrix)
+## Phase 5 — Validation ✅ (automated on real Windows) / 🟡 (VM lab)
 
-Cross-platform-safe unit/integration tests are **done** (see below). The
-Windows-only scenario matrix is planned on a VM/CI agent:
+Runs live in CI via `packaging/validate.ps1` on `windows-latest`:
 
 | Step | Scenario | Status |
 |------|----------|--------|
-| 9 | Fresh install | ⬜ |
-| 10 | Upgrade over existing install | ⬜ |
-| 11 | Rollback after failed update | ⬜ (logic unit-tested) |
-| 12 | Clean uninstall (service removed, ProgramData policy honoured) | ⬜ |
-| — | Reboot → service boot-start before login; logon → tray auto-start | ⬜ |
-| — | Crash recovery (`sc failure`) restarts the service | ⬜ |
+| 9 | Fresh silent install; layout, service, ProgramData, Start menu, Installed-Apps | ✅ |
+| 10 | Upgrade / reinstall over existing install | ✅ |
+| 11 | Rollback after failed update | ✅ logic unit-tested (`test_updater_app.py`) |
+| 12 | Clean uninstall (service removed, Program Files gone, ProgramData preserved) | ✅ |
+| — | Reboot → boot-start before login | ✅ structural (`sc qc` = AUTO_START) |
+| — | Crash recovery restarts the service | ✅ structural (`sc qfailure` = RESTART) |
+| — | Executables run Python-free (CLI/updater/service) | ✅ `smoke_test.ps1` + validate |
+| — | Full reboot + multi-version upgrade→rollback in a VM lab | 🟡 beyond a single CI job |
 
-## Phase 6 — Benchmarks ⬜
+## Phase 6 — Benchmarks ✅ (harness) / 🟡 (numbers land per build)
 
-Produced by the Windows release job (freezing needs Windows). Targets and the
-table live in ADR-0002 §Benchmark plan; results appended here:
+`packaging/benchmark.ps1` measures installer size, install time, service
+startup, service RSS/CPU, and CLI cold start on the runner; results upload as the
+`reports` artifact and populate [PERFORMANCE.md](PERFORMANCE.md). Targets in
+ADR-0002 / PERFORMANCE.md; Nuitka comparison still ⬜.
 
-| Metric | Target | Result |
-|--------|--------|--------|
-| Install size (`dist/Valkyrie`) | small vs. commercial agent | _pending Windows build_ |
-| CLI cold start (median/20) | ≈ interpreter start | _pending_ |
-| Service steady-state RSS | modest | _pending_ |
-| Nuitka CLI comparison | inform ADR-0002 revisit | _pending_ |
+## Phase 7 — Windows integration ✅
+
+| Facility | Status | Where |
+|----------|--------|-------|
+| Windows Service (SCM), dispatcher reports RUNNING | ✅ | `apps/service.py` |
+| Boot-start (`start= auto`) + crash recovery (`sc failure`) | ✅ | `service.control`, installer |
+| Event Log (pywin32 + file fallback) | ✅ | `valkyrie/winlog.py` |
+| Installed Apps / uninstall registry | ✅ | `Valkyrie.iss` |
+| Start menu + logon tray autostart | ✅ | `Valkyrie.iss` |
+| Elevation only at install (UAC once) | ✅ | `Valkyrie.iss` |
+| Task Scheduler | n/a | SCM boot-start + logon Run key cover startup; no scheduled task needed |
 
 ---
 
-## What ships already-tested in this increment
+## What ships already-tested
 
-Runs on any platform in the dev venv:
+Cross-platform, in the dev venv (CI additionally runs the full Windows build):
 
 ```
-.venv/bin/python -m pytest tests/deploy/ -q        # 30 tests: paths, ipc, cli, updater, service wiring
+.venv/bin/python -m pytest tests/deploy/ -q        # 41 tests: paths, ipc, cli, updater apply/rollback, service wiring, winlog
 .venv/bin/python tests/test_updater.py             # signed-update verification (existing)
 .venv/bin/python packaging/build.py --check        # build-environment gate
 .venv/bin/python -m valkyrie.apps.cli doctor        # live environment health
 ```
 
+On Windows (locally or in CI): `packaging/{smoke_test,validate,benchmark}.ps1`.
+
 ## Security checklist (tracked, see ADRs)
 
 - [x] Mutable data out of `Program Files`; ProgramData ACLs in installer.
 - [x] Control API loopback + per-machine token + origin check (existing) reused as IPC.
-- [x] Updates fail-closed on signature/hash; rollback retained.
-- [ ] Authenticode-sign every `.exe` and `ValkyrieSetup.exe` (release pipeline).
-- [ ] Installed-mode control API forced to `127.0.0.1` at the config default.
+- [x] Installed/portable mode forces the control API to `127.0.0.1` (`config.WEB_HOST`).
+- [x] Updates fail-closed on signature/hash; download SHA-256 gated; rollback retained.
+- [x] Windows Event Log integration for operational events.
+- [ ] Authenticode-sign every `.exe` and `ValkyrieSetup.exe` (release pipeline, protected runner).
 - [ ] DLL-hijack hardening review of the frozen search path.

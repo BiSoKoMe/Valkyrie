@@ -17,6 +17,10 @@ overturns one is a new ADR that supersedes it.
 | [0003](0003-installer-technology.md) | Installer technology (Inno Setup) | Accepted |
 | [0004](0004-filesystem-layout-and-data-relocation.md) | Filesystem layout & data relocation | Accepted |
 | [0005](0005-update-mechanism.md) | Signed update mechanism | Accepted |
+| [0006](0006-windows-integration-and-ci-build.md) | Windows integration & CI build/validation pipeline | Accepted |
 
 The end-to-end plan that sequences the work these ADRs describe is in
-[`../DEPLOYMENT_ROADMAP.md`](../DEPLOYMENT_ROADMAP.md).
+[`../DEPLOYMENT_ROADMAP.md`](../DEPLOYMENT_ROADMAP.md). Operational how-tos:
+[BUILD](../BUILD.md) · [INSTALLER](../INSTALLER.md) · [UPGRADE](../UPGRADE.md) ·
+[ROLLBACK](../ROLLBACK.md) · [PERFORMANCE](../PERFORMANCE.md) ·
+[INSTALL_GUIDE](../INSTALL_GUIDE.md).

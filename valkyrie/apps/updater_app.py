@@ -35,7 +35,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from .. import __version__
 from ..updater import (
@@ -198,14 +198,171 @@ def _point(link: Path, target: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Apply orchestration (download -> verify -> stage -> swap -> health -> rollback)
+# ---------------------------------------------------------------------------
+
+@dataclass
+class ApplyHooks:
+    """Side-effectful operations the apply flow needs, injected so the
+    orchestration is deterministic and unit-testable without a network, a
+    service, or elevation. :func:`default_hooks` wires the real ones."""
+    fetch: "Callable[[str], bytes]"                 # url -> artifact bytes
+    unpack: "Callable[[bytes, Path], None]"         # (zip bytes, dest dir)
+    stop_service: "Callable[[], None]"
+    start_service: "Callable[[], None]"
+    health_check: "Callable[[], bool]"
+
+
+@dataclass
+class ApplyResult:
+    ok: bool
+    version: str
+    rolled_back: bool = False
+    reason: str = ""
+
+
+def _default_fetch(url: str, timeout: float = 60.0) -> bytes:
+    req = urllib.request.Request(url, headers={"Accept": "application/octet-stream"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def _default_unpack(blob: bytes, dest: Path) -> None:
+    import io
+    import zipfile
+    dest.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+        zf.extractall(dest)
+
+
+def default_hooks() -> ApplyHooks:
+    from ..service_manager import get_service_status
+    from ..ipc import ServiceClient
+
+    def stop_service() -> None:
+        from .service import control
+        control("stop")
+
+    def start_service() -> None:
+        from .service import control
+        control("start")
+
+    def health_check() -> bool:
+        # Consider the update healthy once the restarted service answers the
+        # loopback control API. Callers add retry/backoff around this.
+        try:
+            return ServiceClient(timeout=2.0).ping()
+        except Exception:
+            return False
+
+    return ApplyHooks(
+        fetch=_default_fetch,
+        unpack=_default_unpack,
+        stop_service=stop_service,
+        start_service=start_service,
+        health_check=health_check,
+    )
+
+
+def _versions_root() -> Path:
+    """Where staged/live version trees live — under mutable data, never under
+    the read-only install root."""
+    from ..config import DATA_DIR
+    return DATA_DIR / "versions"
+
+
+def apply_update(manifest: UpdateManifest, hooks: ApplyHooks,
+                 versions_root: Optional[Path] = None,
+                 current_link: Optional[Path] = None,
+                 health_retries: int = 5,
+                 health_delay: float = 1.0) -> ApplyResult:
+    """Download, verify, stage, atomically swap, health-check, and roll back on
+    failure. This is the crash-safe core of ADR-0005.
+
+    Every step that can fail does so *before* the swap, except the health check
+    — and a failed health check triggers an automatic rollback to the retained
+    previous version. Returns an :class:`ApplyResult`.
+    """
+    import time as _time
+
+    versions_root = versions_root or _versions_root()
+    current_link = current_link or (versions_root / "current")
+
+    # 1. download + integrity (fail closed before touching anything on disk)
+    try:
+        blob = hooks.fetch(manifest.url)
+        verify_artifact(blob, manifest.sha256)          # raises on mismatch
+    except UpdateError as exc:
+        return ApplyResult(False, manifest.version, reason=f"integrity: {exc}")
+    except Exception as exc:  # transport
+        return ApplyResult(False, manifest.version, reason=f"download failed: {exc}")
+
+    # 2. unpack to a scratch payload dir, then stage into versions/<v>.staging
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="valkyrie-upd-") as tmp:
+        payload = Path(tmp) / "payload"
+        try:
+            hooks.unpack(blob, payload)
+            staged = stage_payload(versions_root, manifest.version, payload)
+        except Exception as exc:
+            return ApplyResult(False, manifest.version, reason=f"stage failed: {exc}")
+
+        # 3. swap with the service stopped
+        previous = None
+        try:
+            hooks.stop_service()
+            previous = promote(staged, current_link)
+            hooks.start_service()
+        except Exception as exc:
+            # Swap/boot failed — try to recover to previous and restart.
+            if previous is not None and rollback(previous, current_link):
+                try:
+                    hooks.start_service()
+                except Exception:
+                    pass
+                return ApplyResult(False, manifest.version, rolled_back=True,
+                                   reason=f"swap failed, rolled back: {exc}")
+            return ApplyResult(False, manifest.version,
+                               reason=f"swap failed, no rollback target: {exc}")
+
+    # 4. health check with retry; roll back if the new version won't come up
+    healthy = False
+    for _ in range(max(1, health_retries)):
+        if hooks.health_check():
+            healthy = True
+            break
+        _time.sleep(health_delay)
+
+    if healthy:
+        return ApplyResult(True, manifest.version)
+
+    # unhealthy -> rollback
+    if previous is not None and rollback(previous, current_link):
+        try:
+            hooks.stop_service()
+            hooks.start_service()
+        except Exception:
+            pass
+        return ApplyResult(False, manifest.version, rolled_back=True,
+                           reason="post-update health check failed; rolled back")
+    return ApplyResult(False, manifest.version,
+                       reason="post-update health check failed; no rollback target")
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
-def run(check_only: bool = True, channel: str = "stable") -> int:
+def run(check_only: bool = True, channel: str = "stable",
+        hooks: Optional[ApplyHooks] = None) -> int:
     """ValkyrieUpdater.exe entry point (also invoked by ``valkyrie update``).
 
-    Returns 0 = up to date / update applied, 10 = update available (check-only),
-    11 = channel not configured, 12 = verification/transport failure.
+    Returns:
+      0  up to date / update applied successfully
+      10 update available (check-only)
+      11 channel not configured
+      12 verification/transport failure at check time
+      13 apply failed (rolled back or no-op — machine remains on old version)
     """
     result = check(channel)
     if not result.configured:
@@ -223,13 +380,18 @@ def run(check_only: bool = True, channel: str = "stable") -> int:
     if check_only:
         return 10
 
-    # Applying an update swaps live binaries; that must be done with the service
-    # stopped and typically with elevation. This is deliberately gated: the full
-    # download/stage/swap sequence is orchestrated by ValkyrieUpdater.exe running
-    # with the correct privileges, not inline from an unelevated CLI call.
-    _out("Apply step is performed by ValkyrieUpdater.exe with the service "
-         "stopped; run 'ValkyrieUpdater.exe --apply' as Administrator.")
-    return 10
+    # Applying swaps live binaries and requires the service stopped + elevation.
+    _out(f"Applying update {result.current} -> {result.latest} ...")
+    hooks = hooks or default_hooks()
+    outcome = apply_update(result.manifest, hooks)
+    if outcome.ok:
+        _out(f"Update applied: now running {outcome.version}.")
+        return 0
+    if outcome.rolled_back:
+        _err(f"Update failed and was rolled back: {outcome.reason}")
+    else:
+        _err(f"Update failed: {outcome.reason}")
+    return 13
 
 
 def main(argv: Optional[list[str]] = None) -> int:

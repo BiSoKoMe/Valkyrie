@@ -1,0 +1,101 @@
+name: Windows build & validation
+
+# Builds the four executables, packages ValkyrieSetup.exe, and validates the full
+# install/service/uninstall lifecycle on a real Windows runner. Produces the
+# installer and the performance/validation reports as downloadable artifacts.
+#
+# This is how a genuine ValkyrieSetup.exe is produced without a local Windows box:
+# PyInstaller and Inno Setup are Windows-only, so the build runs on windows-latest.
+
+on:
+  push:
+    branches: ["claude/**", "master", "main"]
+  pull_request:
+    branches: ["master", "main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: winbuild-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[service,ui,win,package,dev]"
+
+      - name: Unit tests (deployment suite)
+        shell: pwsh
+        run: python -m pytest tests/deploy -q
+
+      - name: Build environment check
+        shell: pwsh
+        run: python packaging/build.py --check
+
+      - name: Generate build assets (icon + version resource)
+        shell: pwsh
+        run: python packaging/assets/make_assets.py
+
+      - name: Freeze executables (PyInstaller)
+        shell: pwsh
+        run: python packaging/build.py --freeze
+
+      - name: Smoke-test frozen executables
+        shell: pwsh
+        run: pwsh packaging/smoke_test.ps1 -DistDir dist/Valkyrie
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Build installer (ValkyrieSetup.exe)
+        shell: pwsh
+        run: python packaging/build.py --installer
+
+      - name: Locate installer
+        id: find
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Recurse -Filter ValkyrieSetup.exe |
+                 Select-Object -First 1
+          if (-not $exe) { Write-Error "ValkyrieSetup.exe not found"; exit 1 }
+          "setup=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "installer: $($exe.FullName)"
+
+      - name: Validate install / service / uninstall lifecycle
+        shell: pwsh
+        run: pwsh packaging/validate.ps1 -SetupExe "${{ steps.find.outputs.setup }}"
+
+      - name: Benchmark
+        shell: pwsh
+        run: pwsh packaging/benchmark.ps1 -SetupExe "${{ steps.find.outputs.setup }}"
+
+      - name: Upload ValkyrieSetup.exe
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ValkyrieSetup
+          path: dist/ValkyrieSetup.exe
+          if-no-files-found: warn
+
+      - name: Upload reports (validation + benchmark)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          path: packaging/reports/**
+          if-no-files-found: warn

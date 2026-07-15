@@ -26,7 +26,9 @@
 #endif
 
 [Setup]
-AppId={{7F3B2C1E-4A6D-4E2B-9C7A-VALKYRIE0001}
+; Stable product code — keep this constant across versions so upgrades replace
+; in place and the Installed-Apps entry stays a single row.
+AppId={{A7F3C2E1-4B6D-4E2B-9C7A-1D2E3F4A5B6C}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
@@ -43,6 +45,11 @@ PrivilegesRequired=admin
 ArchitecturesInstallIn64BitMode=x64compatible
 ArchitecturesAllowed=x64compatible
 OutputBaseFilename=ValkyrieSetup
+; Emit the installer at the repo's dist/ root for predictable CI pickup.
+OutputDir=..\..\dist
+#ifexist "..\assets\valkyrie.ico"
+SetupIconFile=..\assets\valkyrie.ico
+#endif
 ; Sign the installer and each executable out of band (signtool) before shipping.
 ; SignTool=signtool
 
@@ -57,14 +64,17 @@ Name: "launchui"; Description: "Start the Valkyrie desktop app at sign-in"; Grou
 Source: "{#DistDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Dirs]
-; Mutable state lives outside Program Files. Grant the service account + admins
-; write access; ordinary users get read (UI runs per-user against loopback API).
-Name: "{commonappdata}\{#AppName}"; Permissions: admins-full service-modify
-Name: "{commonappdata}\{#AppName}\config"; Permissions: admins-full service-modify
-Name: "{commonappdata}\{#AppName}\Logs"; Permissions: admins-full service-modify
-Name: "{commonappdata}\{#AppName}\cache"; Permissions: admins-full service-modify
-Name: "{commonappdata}\{#AppName}\Quarantine"; Permissions: admins-full service-modify
-Name: "{commonappdata}\{#AppName}\ThreatIntel"; Permissions: admins-full service-modify
+; Mutable state lives outside Program Files. The service runs as LocalSystem,
+; which already has full control of ProgramData by default; we additionally
+; grant Administrators full control. Standard users keep the ProgramData default
+; (read) so the per-user UI can read the loopback control token — they cannot
+; tamper with quarantine/logs.
+Name: "{commonappdata}\{#AppName}"; Permissions: admins-full
+Name: "{commonappdata}\{#AppName}\config"; Permissions: admins-full
+Name: "{commonappdata}\{#AppName}\Logs"; Permissions: admins-full
+Name: "{commonappdata}\{#AppName}\cache"; Permissions: admins-full
+Name: "{commonappdata}\{#AppName}\Quarantine"; Permissions: admins-full
+Name: "{commonappdata}\{#AppName}\ThreatIntel"; Permissions: admins-full
 
 [Icons]
 Name: "{group}\Valkyrie"; Filename: "{app}\ValkyrieUI.exe"

@@ -12,9 +12,9 @@ venv/
 
 # Packaging output
 Output/
-ValkyrieSetup.exe
-packaging/assets/*.ico
-!packaging/assets/.gitkeep
+/ValkyrieSetup.exe
+dist/ValkyrieSetup.exe
+packaging/reports/
 
 # Runtime data (auto-created; never commit)
 data/*

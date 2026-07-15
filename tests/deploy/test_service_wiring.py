@@ -27,6 +27,15 @@ def test_engine_argv_is_headless_and_loopback():
     assert argv[j + 1] == "8090"
 
 
+def test_safe_mode_disables_network_subsystems(monkeypatch):
+    monkeypatch.setenv("VALKYRIE_SAFE_MODE", "1")
+    argv = service._engine_argv()
+    for flag in ("--no-dns", "--no-firewall", "--no-unbound"):
+        assert flag in argv
+    monkeypatch.delenv("VALKYRIE_SAFE_MODE", raising=False)
+    assert "--no-dns" not in service._engine_argv()
+
+
 def test_run_engine_injects_and_restores_argv(monkeypatch):
     captured = {}
 
@@ -51,8 +60,30 @@ def test_control_refuses_off_windows(monkeypatch):
         service.control("start")
 
 
-def test_service_binpath_shape():
+def test_service_binpath_has_no_run_arg():
+    # The SCM launches the binary with no args; appending "run" would break the
+    # dispatcher path (error 1053). From source it launches the module.
     bp = service._service_binpath()
-    assert "valkyrie" in bp.lower()
-    # from source it launches the module; frozen it would be the exe + "run"
-    assert "run" in bp or bp.endswith('"')
+    assert "valkyrie.apps.service" in bp
+    assert not bp.rstrip().endswith("run")
+
+
+def test_main_routes_control_actions(monkeypatch):
+    calls = []
+    monkeypatch.setattr(service, "control", lambda action: calls.append(action) or 0)
+    assert service.main(["install"]) == 0
+    assert service.main(["start"]) == 0
+    assert calls == ["install", "start"]
+
+
+def test_main_run_invokes_engine(monkeypatch):
+    ran = []
+    monkeypatch.setattr(service, "run_engine", lambda *a, **k: ran.append(True) or 0)
+    assert service.main(["run"]) == 0
+    assert ran == [True]
+
+
+def test_main_unknown_arg_is_error(monkeypatch, capsys):
+    rc = service.main(["bogus"])
+    assert rc == 2
+    assert "unknown argument" in capsys.readouterr().err.lower()

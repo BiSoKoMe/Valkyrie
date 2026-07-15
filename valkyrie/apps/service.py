@@ -24,6 +24,7 @@ not a rewrite.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import threading
@@ -43,13 +44,23 @@ def _engine_argv(web_port: int = WEB_PORT) -> list[str]:
 
     Headless (no terminal UI), dashboard/control API on loopback. Everything
     else keeps the engine's own safe defaults.
+
+    ``VALKYRIE_SAFE_MODE=1`` additionally disables the subsystems that mutate the
+    host's network stack (DNS redirection, IP firewall, local resolver). This is
+    used by automated install validation on shared/CI machines so the packaged
+    product can be proven to install, register, start, and respond **without**
+    the engine reconfiguring the runner's networking. It has no effect on a
+    normal installed deployment.
     """
-    return [
+    argv = [
         "--no-ui",
         "--web",
         "--web-host", _SERVICE_WEB_HOST,
         "--web-port", str(web_port),
     ]
+    if os.environ.get("VALKYRIE_SAFE_MODE", "").strip() in ("1", "true", "yes"):
+        argv += ["--no-dns", "--no-firewall", "--no-unbound"]
+    return argv
 
 
 def run_engine(argv: Optional[Sequence[str]] = None) -> int:
@@ -104,11 +115,16 @@ def _load_win32_service():
             win32event.SetEvent(self._stop_event)
 
         def SvcDoRun(self):
+            from .. import winlog
             servicemanager.LogInfoMsg(f"{SERVICE_NAME}: starting")
+            winlog.info(f"{SERVICE_NAME} service starting", event_id=1001)
             self._engine_thread = threading.Thread(
                 target=run_engine, name="valkyrie-engine", daemon=True)
             self._engine_thread.start()
+            # Tell the SCM we are up, otherwise it times out at ~30s (error 1053).
+            self.ReportServiceStatus(win32service.SERVICE_RUNNING)
             win32event.WaitForSingleObject(self._stop_event, win32event.INFINITE)
+            winlog.info(f"{SERVICE_NAME} service stopping", event_id=1002)
             servicemanager.LogInfoMsg(f"{SERVICE_NAME}: stopped")
 
     return ValkyrieWindowsService
@@ -124,15 +140,20 @@ def _sc(*args: str) -> int:
 
 
 def _service_binpath() -> str:
-    """The command the SCM should launch for the service.
+    """The command the SCM launches for the service.
 
-    In a frozen build this is ``ValkyrieService.exe run``. From a source
-    checkout it is ``python -m valkyrie.apps.service run`` (useful for local
-    testing of registration logic).
+    Must have **no** extra argument: the SCM starts this binary with no args,
+    and the no-args path enters the service control dispatcher (which reports
+    RUNNING to the SCM). Appending ``run`` here would make the SCM-launched
+    process run the engine in the foreground and never talk to the SCM, which
+    the SCM reports as error 1053 ("did not respond in a timely fashion").
+
+    Frozen build  -> the exe itself.
+    Source build  -> ``python -m valkyrie.apps.service`` (dev/testing).
     """
     if is_frozen():
-        return f'"{sys.executable}" run'
-    return f'"{sys.executable}" -m valkyrie.apps.service run'
+        return f'"{sys.executable}"'
+    return f'"{sys.executable}" -m valkyrie.apps.service'
 
 
 def control(action: str) -> int:
@@ -169,39 +190,53 @@ def control(action: str) -> int:
 # Entry point
 # ---------------------------------------------------------------------------
 
+_USAGE = (
+    "ValkyrieService.exe            run under the SCM (service host; no args)\n"
+    "ValkyrieService.exe run        run the engine in the foreground (debug)\n"
+    "ValkyrieService.exe install    register the service (auto-start + recovery)\n"
+    "ValkyrieService.exe uninstall  stop and remove the service\n"
+    "ValkyrieService.exe start|stop control the service via the SCM\n"
+)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """ValkyrieService.exe entry point.
 
-    Usage:
-      ValkyrieService.exe run        run the engine in the foreground (console)
-      ValkyrieService.exe            run under the SCM (Windows service host)
-      ValkyrieService.exe install|remove|start|stop   (pywin32 passthrough)
+    Argument routing is deliberately explicit so that install/recovery is done
+    the same reliable way whether it is triggered by the installer
+    (``ValkyrieService.exe install``) or the CLI (``valkyrie service install``):
+    both go through the ``sc``-based :func:`control`.
     """
     args = list(sys.argv[1:] if argv is None else argv)
 
-    # Explicit foreground run — used by the SCM binPath and for debugging.
-    if args and args[0] in ("run", "--console", "console"):
-        return run_engine()
+    if args:
+        cmd = args[0]
+        if cmd in ("run", "--console", "console"):
+            return run_engine()
+        if cmd in ("install", "uninstall", "start", "stop"):
+            try:
+                return control(cmd)
+            except NotImplementedError as exc:
+                print(str(exc), file=sys.stderr)
+                return 5
+        sys.stderr.write(f"unknown argument: {cmd}\n\n{_USAGE}")
+        return 2
 
+    # No args. On Windows with pywin32, this is the SCM launch path: enter the
+    # service control dispatcher (which reports RUNNING). If we were NOT started
+    # by the SCM (e.g. a developer ran the exe in a shell), the dispatcher fails
+    # and we fall back to a foreground engine run.
     if is_windows():
         svc_cls = _load_win32_service()
         if svc_cls is not None:
-            import win32serviceutil
-            if not args:
-                # Launched by the SCM with no args: start the dispatcher.
-                import servicemanager
+            import servicemanager
+            try:
                 servicemanager.Initialize()
                 servicemanager.PrepareToHostSingle(svc_cls)
-                try:
-                    servicemanager.StartServiceCtrlDispatcher()
-                    return 0
-                except Exception:
-                    # Not actually started by the SCM (e.g. run from a shell) —
-                    # fall through to a foreground run.
-                    return run_engine()
-            # install / remove / start / stop / update via pywin32.
-            win32serviceutil.HandleCommandLine(svc_cls, argv=["valkyrie-service", *args])
-            return 0
+                servicemanager.StartServiceCtrlDispatcher()
+                return 0
+            except Exception:
+                return run_engine()
 
     # Non-Windows or no pywin32: foreground engine run.
     return run_engine()
