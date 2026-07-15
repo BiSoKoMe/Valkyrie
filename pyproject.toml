@@ -21,7 +21,7 @@ dependencies = [
 # Installed into the frozen build; not required for the CLI to run from source.
 [project.optional-dependencies]
 service = ["fastapi>=0.100", "uvicorn>=0.23", "cryptography>=41.0"]
-# ValkyrieUI renders the desktop SPA in a native OS webview (pywebview → Edge
+# Valkyrie renders the desktop SPA in a native OS webview (pywebview → Edge
 # WebView2 on Windows) and shows a tray icon (pystray). All are optional: the UI
 # degrades to the system browser if the webview toolkit is unavailable.
 ui = ["pywebview>=5.0", "pystray>=0.19", "Pillow>=10.0"]
@@ -32,13 +32,15 @@ win = [
     "pythonnet>=3.0; sys_platform == 'win32'",
 ]
 package = ["pyinstaller>=6.0"]
-dev = ["pytest>=7.4"]
+# playwright drives a headless Chromium to render-test the desktop SPA
+# (tests/deploy/test_ui_render.py); it skips cleanly when no browser is present.
+dev = ["pytest>=7.4", "playwright>=1.40"]
 
 # Canonical entry points. These are the exact callables the four frozen
 # executables wrap (see packaging/pyinstaller/*.spec):
 #   ValkyrieCLI.exe      -> valkyrie
 #   ValkyrieService.exe  -> valkyrie-service
-#   ValkyrieUI.exe       -> valkyrie-ui
+#   Valkyrie.exe       -> valkyrie-ui
 #   ValkyrieUpdater.exe  -> valkyrie-updater
 [project.scripts]
 valkyrie = "valkyrie.apps.cli:main"

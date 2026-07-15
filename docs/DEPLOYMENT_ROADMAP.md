@@ -39,7 +39,7 @@ packaging layout reserves a `rust\` slot but requires nothing there).
 | Loopback IPC client | ✅ | `valkyrie/ipc.py`; ADR-0017 |
 | ValkyrieCLI (status/scan/update/logs/doctor/diagnostics/quarantine/service) | ✅ | `valkyrie/apps/cli.py` |
 | ValkyrieService host (reuses engine; loopback bind; SCM wrapper + recovery) | ✅ | `valkyrie/apps/service.py` |
-| ValkyrieUI tray shell (engine-free) | ✅ | `valkyrie/apps/ui.py` |
+| Valkyrie tray shell (engine-free) | ✅ | `valkyrie/apps/ui.py` |
 | ValkyrieUpdater (verify + stage/promote/rollback) | ✅ | `valkyrie/apps/updater_app.py` |
 | Bind control API to `127.0.0.1` in installed mode (was `0.0.0.0`) | 🟡 | service passes `--web-host 127.0.0.1`; default in `config.py` still `0.0.0.0` for dev — tighten in installed profile |
 | Extract an embeddable `engine.run(config)` (retire argv injection) | ⬜ | tracked; current reuse via `__main__.main` is tested |

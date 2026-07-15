@@ -6,7 +6,7 @@
 ## Context
 
 ADR-0017 split the product into four executables and made
-`ValkyrieUI.exe` the process the user sees. Its first implementation was a
+`Valkyrie.exe` the process the user sees. Its first implementation was a
 system-tray icon that opened the dashboard **in the default web browser**. That
 shipped the engine and the deployment plumbing, but the *experience* was not
 that of a commercial security product:
@@ -36,7 +36,7 @@ Two hard questions:
 
 ### 1. Render the UI as a bundled web app inside a native OS webview (pywebview)
 
-`ValkyrieUI.exe` hosts a single-page HTML/CSS/JS application
+`Valkyrie.exe` hosts a single-page HTML/CSS/JS application
 (`valkyrie/web/app/`) inside a **native OS webview** — Edge WebView2 on Windows,
 via **pywebview** — presented as a **frameless, custom-chromed** desktop window.
 

@@ -40,7 +40,7 @@ canonical, reproducible build; the installer artifact is a genuine one.
 | **Crash recovery** | `sc failure … restart/5s/10s/30s` | same |
 | **Event Log** | native Application-log events via `pywin32` with a rotating file-log fallback that works (and is tested) off Windows | `valkyrie/winlog.py` |
 | **Installed Apps / uninstall** | Inno's standard `Uninstall` registry entry; stable `AppId` for one row across upgrades | `Valkyrie.iss` |
-| **Logon startup** | per-user `HKCU\…\Run` → `ValkyrieUI.exe` | `Valkyrie.iss` |
+| **Logon startup** | per-user `HKCU\…\Run` → `Valkyrie.exe` | `Valkyrie.iss` |
 | **Elevation** | `PrivilegesRequired=admin` — one UAC prompt at install; the unprivileged UI never elevates | `Valkyrie.iss` |
 | **Non-destructive validation** | `VALKYRIE_SAFE_MODE=1` disables DNS/firewall/resolver subsystems so the auto-started service does not reconfigure the CI runner | `apps/service.py`, `validate.ps1` |
 

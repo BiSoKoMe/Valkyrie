@@ -75,7 +75,7 @@ runnable.
 dist/
 ├── Valkyrie/                 the frozen product (becomes C:\Program Files\Valkyrie)
 │   ├── ValkyrieService.exe
-│   ├── ValkyrieUI.exe
+│   ├── Valkyrie.exe
 │   ├── ValkyrieCLI.exe
 │   ├── ValkyrieUpdater.exe
 │   ├── _internal/            shared CPython runtime + libraries

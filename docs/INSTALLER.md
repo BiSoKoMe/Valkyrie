@@ -20,7 +20,7 @@ fleets: `ValkyrieSetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART`.
 | **LocalAppData** | `%LOCALAPPDATA%\Valkyrie\` — created on first UI run for per-user settings |
 | **Service** | `ValkyrieService.exe install` → `sc create` with `start= auto` and crash recovery (`sc failure … restart/5s/10s/30s`), then `start` |
 | **Start menu** | Valkyrie, Valkyrie Dashboard, Uninstall Valkyrie |
-| **Logon startup** | `HKCU\…\Run\Valkyrie` → `ValkyrieUI.exe` (tray at sign-in) |
+| **Logon startup** | `HKCU\…\Run\Valkyrie` → `Valkyrie.exe` (tray at sign-in) |
 | **Installed Apps** | uninstall entry (Inno writes the standard `Uninstall` registry key) with product icon |
 | **Elevation** | `PrivilegesRequired=admin`; requested once, at launch |
 

@@ -5,7 +5,7 @@
 ;   - code under  C:\Program Files\Valkyrie   (read-only)
 ;   - mutable state under  C:\ProgramData\Valkyrie   (created + ACL'd here)
 ;   - ValkyrieService registered with the SCM (boot-start, crash-recovery)
-;   - Start-menu entries; ValkyrieUI auto-starts at user logon
+;   - Start-menu entries; Valkyrie auto-starts at user logon
 ;   - clean uninstall (service removed; ProgramData optionally preserved)
 ;
 ; Build (on Windows):
@@ -36,7 +36,7 @@ DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 UninstallDisplayName={#AppName}
-UninstallDisplayIcon={app}\ValkyrieUI.exe
+UninstallDisplayIcon={app}\Valkyrie.exe
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -75,12 +75,14 @@ Name: "{commonappdata}\{#AppName}\Logs"; Permissions: admins-full
 Name: "{commonappdata}\{#AppName}\cache"; Permissions: admins-full
 Name: "{commonappdata}\{#AppName}\Quarantine"; Permissions: admins-full
 Name: "{commonappdata}\{#AppName}\ThreatIntel"; Permissions: admins-full
+Name: "{commonappdata}\{#AppName}\updates"; Permissions: admins-full
+Name: "{commonappdata}\{#AppName}\telemetry"; Permissions: admins-full
 
 [Icons]
 ; One app. Every shortcut opens the native desktop application — never a browser.
-Name: "{group}\Valkyrie"; Filename: "{app}\ValkyrieUI.exe"
+Name: "{group}\Valkyrie"; Filename: "{app}\Valkyrie.exe"
 Name: "{group}\Uninstall Valkyrie"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\Valkyrie"; Filename: "{app}\ValkyrieUI.exe"; Tasks: launchui
+Name: "{autodesktop}\Valkyrie"; Filename: "{app}\Valkyrie.exe"; Tasks: launchui
 
 [Registry]
 ; At logon the service (registered below, auto-start) is already protecting the
@@ -88,7 +90,7 @@ Name: "{autodesktop}\Valkyrie"; Filename: "{app}\ValkyrieUI.exe"; Tasks: launchu
 ; appears, protection is already on, and the window opens only when the user asks
 ; for it — the behaviour of commercial security software.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; \
-  ValueType: string; ValueName: "Valkyrie"; ValueData: """{app}\ValkyrieUI.exe"" --tray"; \
+  ValueType: string; ValueName: "Valkyrie"; ValueData: """{app}\Valkyrie.exe"" --tray"; \
   Flags: uninsdeletevalue; Tasks: launchui
 
 [Run]
@@ -99,7 +101,7 @@ Filename: "{app}\ValkyrieService.exe"; Parameters: "install"; \
 Filename: "{app}\ValkyrieService.exe"; Parameters: "start"; \
   StatusMsg: "Starting protection..."; Flags: runhidden waituntilterminated
 ; Launch the UI right after install so the user sees the tray immediately.
-Filename: "{app}\ValkyrieUI.exe"; Description: "Launch Valkyrie"; \
+Filename: "{app}\Valkyrie.exe"; Description: "Launch Valkyrie"; \
   Flags: postinstall nowait skipifsilent
 
 [UninstallRun]
@@ -121,7 +123,7 @@ begin
 end;
 
 // The desktop app renders inside the Edge WebView2 runtime. It ships by default
-// on Windows 11 but can be absent on Windows 10, and without it ValkyrieUI has
+// on Windows 11 but can be absent on Windows 10, and without it Valkyrie has
 // no window to draw into. Detect it, and if missing, download + silently install
 // Microsoft's Evergreen bootstrapper during setup so the app "just opens".
 function WebView2Installed(): Boolean;
@@ -135,9 +137,22 @@ begin
     Result := False;
 end;
 
+// The frozen Python runtime (and pythonnet's CLR) link against the Visual C++
+// 2015-2022 runtime. PyInstaller bundles the core CRT DLLs, but the shared
+// vcruntime/msvcp can still be required by native extensions on a clean machine.
+// Install the official x64 redistributable silently if its registry marker is
+// absent — best-effort, exactly like WebView2: never fail setup over it.
+function VCRedistInstalled(): Boolean;
+var installed: Cardinal;
+begin
+  Result :=
+    (RegQueryDWordValue(HKLM, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', installed) and (installed = 1)) or
+    (RegQueryDWordValue(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', installed) and (installed = 1));
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Boot: String;
+  Boot, VC: String;
   ResultCode: Integer;
 begin
   if (CurStep = ssInstall) and (not WebView2Installed()) then
@@ -153,5 +168,20 @@ begin
     end;
     if FileExists(Boot) then
       Exec(Boot, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
+
+  if (CurStep = ssInstall) and (not VCRedistInstalled()) then
+  begin
+    VC := ExpandConstant('{tmp}\vc_redist.x64.exe');
+    try
+      DownloadTemporaryFile(
+        'https://aka.ms/vs/17/release/vc_redist.x64.exe',
+        'vc_redist.x64.exe', '', nil);
+    except
+      // Best-effort: PyInstaller already bundles the core CRT, so a blocked
+      // download must not fail the install.
+    end;
+    if FileExists(VC) then
+      Exec(VC, '/install /quiet /norestart', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   end;
 end;

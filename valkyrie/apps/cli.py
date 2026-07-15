@@ -266,7 +266,7 @@ def cmd_ui_selfcheck(args: argparse.Namespace) -> int:
     """Validate that the desktop UI can start its native window.
 
     Runs the UI's own self-check from the *console* CLI so its diagnosis is
-    visible and its exit code reliable (ValkyrieUI.exe is a windowed binary with
+    visible and its exit code reliable (Valkyrie.exe is a windowed binary with
     no console, so it cannot report this itself). The CLI and UI share one frozen
     runtime, so this validates the exact bundle the UI would use. Used by the
     packaging smoke test to fail the build if the window could not start.

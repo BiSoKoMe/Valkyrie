@@ -1,4 +1,4 @@
-"""Frozen entry script for ValkyrieUI.exe. Wraps valkyrie.apps.ui:main."""
+"""Frozen entry script for Valkyrie.exe. Wraps valkyrie.apps.ui:main."""
 import sys
 from valkyrie.apps.ui import main
 

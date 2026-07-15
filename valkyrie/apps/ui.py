@@ -1,4 +1,4 @@
-"""ValkyrieUI.exe — the native desktop application.
+"""Valkyrie.exe — the native desktop application.
 
 This is the process the user sees. It renders a single-page HTML/CSS/JS
 application inside a **native OS webview** (Edge WebView2 on Windows, via
@@ -157,7 +157,7 @@ def selfcheck() -> int:
     backend = _backend_importable()
     wv2 = _webview2_installed()
     build_ok = idx and wv and backend
-    print(f"ValkyrieUI selfcheck: spa={'ok' if idx else 'MISSING'} "
+    print(f"Valkyrie selfcheck: spa={'ok' if idx else 'MISSING'} "
           f"webview={'ok' if wv else 'MISSING'} "
           f"backend={'ok' if backend else 'MISSING'} "
           f"webview2_runtime={'ok' if wv2 else 'absent(installed by setup)'} "

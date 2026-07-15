@@ -351,7 +351,7 @@ def create_app(ctx: Optional[AppContext] = None):
         return FileResponse(_WEB_DIR / "dashboard.html", media_type="text/html")
 
     # ── Native desktop SPA (also served here for the browser fallback) ──
-    # ValkyrieUI.exe normally renders these files inside a native webview. When
+    # Valkyrie.exe normally renders these files inside a native webview. When
     # the webview toolkit is unavailable the UI opens this same bundle in the
     # browser, where serving it same-origin lets its fetch()/WebSocket calls
     # reach /api and /ws without any CORS relaxation. This is a static-file

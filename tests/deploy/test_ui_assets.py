@@ -1,7 +1,7 @@
 """Tests for the bundled desktop SPA assets and their packaging.
 
 The desktop UI is a set of static files under ``valkyrie/web/app`` that
-``ValkyrieUI.exe`` renders in a native webview. These tests guard the two ways
+``Valkyrie.exe`` renders in a native webview. These tests guard the two ways
 that bundle can silently break in a frozen build:
 
   * the files must exist and be **self-contained** — a strict offline product
@@ -64,14 +64,16 @@ def test_installer_launches_desktop_ui():
     iss = (REPO / "packaging" / "inno" / "Valkyrie.iss").read_text(encoding="utf-8")
     # The service is registered + started, then the desktop app is launched.
     assert "ValkyrieService.exe" in iss and "install" in iss
-    assert "ValkyrieUI.exe" in iss
+    assert "Valkyrie.exe" in iss
     # No shortcut or launch opens a browser at the local dashboard — the product
-    # is the native app, never a localhost web page. (The only external URL the
-    # installer may contain is Microsoft's WebView2 runtime download.)
+    # is the native app, never a localhost web page. (The only external URLs the
+    # installer may contain are Microsoft's own runtime downloads — WebView2 and
+    # the VC++ redistributable — served from microsoft.com / aka.ms.)
     assert "127.0.0.1" not in iss and "localhost" not in iss
+    MS_HOSTS = ("microsoft.com", "aka.ms", "MicrosoftEdgeWebview2")
     for line in iss.splitlines():
         if "http://" in line or "https://" in line:
-            assert "microsoft.com" in line or "MicrosoftEdgeWebview2" in line, \
+            assert any(h in line for h in MS_HOSTS), \
                 f"unexpected external URL in installer: {line.strip()}"
 
 
@@ -80,6 +82,13 @@ def test_installer_provisions_webview2_runtime():
     # detect and install it so the app has a window to draw into.
     iss = (REPO / "packaging" / "inno" / "Valkyrie.iss").read_text(encoding="utf-8")
     assert "WebView2Installed" in iss and "MicrosoftEdgeWebview2Setup" in iss
+
+
+def test_installer_provisions_vcredist_runtime():
+    # The frozen runtime / pythonnet CLR link against the VC++ 2015-2022 runtime;
+    # the installer detects and silently installs it (best-effort) on clean boxes.
+    iss = (REPO / "packaging" / "inno" / "Valkyrie.iss").read_text(encoding="utf-8")
+    assert "VCRedistInstalled" in iss and "vc_redist.x64.exe" in iss
 
 
 def test_ui_never_browser_fallback_when_frozen():
