@@ -136,31 +136,41 @@ def _native_message(title: str, text: str, ask: bool = False) -> bool:
 
 
 def selfcheck() -> int:
-    """Report whether the native desktop window can run. Exit 0 if yes.
+    """Report whether the native desktop window can run. Exit 0 if the *build*
+    is sound.
 
-    Used by the packaging smoke test so CI actually catches a UI that can't
-    start (the file merely *existing* proves nothing). Prints a short diagnosis.
+    Two classes of signal, deliberately separated:
+
+      * **Build integrity** (gates the exit code): the SPA is bundled, pywebview
+        imports, and the pythonnet/clr backend imports. If any of these fail the
+        frozen build is broken and could only fall back — so CI must fail. This
+        is what the packaging smoke test asserts.
+      * **Runtime environment** (informational only): whether the Edge WebView2
+        runtime is present on *this* machine. That is provisioned by the
+        installer and re-checked at launch, so it must not fail a build on a CI
+        runner whose runtime registration differs.
+
+    Prints a machine-greppable one-liner plus a short diagnosis.
     """
-    idx = _app_index()
+    idx = bool(_app_index())
     wv = _webview_importable()
     backend = _backend_importable()
     wv2 = _webview2_installed()
-    ok = bool(idx) and wv and backend and wv2
+    build_ok = idx and wv and backend
     print(f"ValkyrieUI selfcheck: spa={'ok' if idx else 'MISSING'} "
           f"webview={'ok' if wv else 'MISSING'} "
           f"backend={'ok' if backend else 'MISSING'} "
-          f"webview2_runtime={'ok' if wv2 else 'MISSING'} "
-          f"frozen={is_frozen()}")
-    if not ok:
+          f"webview2_runtime={'ok' if wv2 else 'absent(installed by setup)'} "
+          f"frozen={is_frozen()} "
+          f"=> build_{'OK' if build_ok else 'BROKEN'}")
+    if not build_ok:
         if not idx:
             print("  - bundled SPA (web/app/index.html) not found")
         if not wv:
             print("  - pywebview not importable (package not bundled)")
         if not backend:
             print("  - pythonnet/clr backend not importable (window cannot be created)")
-        if not wv2:
-            print("  - Edge WebView2 runtime not installed on this machine")
-    return 0 if ok else 1
+    return 0 if build_ok else 1
 
 
 def _status_line(client: ServiceClient) -> str:
