@@ -65,8 +65,30 @@ def test_installer_launches_desktop_ui():
     # The service is registered + started, then the desktop app is launched.
     assert "ValkyrieService.exe" in iss and "install" in iss
     assert "ValkyrieUI.exe" in iss
-    # And the shipped shortcut is the app, not a browser dashboard.
-    assert "http://" not in iss
+    # No shortcut or launch opens a browser at the local dashboard — the product
+    # is the native app, never a localhost web page. (The only external URL the
+    # installer may contain is Microsoft's WebView2 runtime download.)
+    assert "127.0.0.1" not in iss and "localhost" not in iss
+    for line in iss.splitlines():
+        if "http://" in line or "https://" in line:
+            assert "microsoft.com" in line or "MicrosoftEdgeWebview2" in line, \
+                f"unexpected external URL in installer: {line.strip()}"
+
+
+def test_installer_provisions_webview2_runtime():
+    # The native window needs the Edge WebView2 runtime; the installer must
+    # detect and install it so the app has a window to draw into.
+    iss = (REPO / "packaging" / "inno" / "Valkyrie.iss").read_text(encoding="utf-8")
+    assert "WebView2Installed" in iss and "MicrosoftEdgeWebview2Setup" in iss
+
+
+def test_ui_never_browser_fallback_when_frozen():
+    # Guard the fix for "the installed app opened a browser": in a frozen build
+    # the no-webview path must show a native dialog, not open a browser.
+    ui = (REPO / "valkyrie" / "apps" / "ui.py").read_text(encoding="utf-8")
+    assert "_handle_no_webview" in ui
+    assert "is_frozen()" in ui and "_native_message" in ui
+    assert "def selfcheck" in ui
 
 
 def test_server_exposes_app_route():

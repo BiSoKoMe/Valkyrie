@@ -25,7 +25,12 @@ service = ["fastapi>=0.100", "uvicorn>=0.23", "cryptography>=41.0"]
 # WebView2 on Windows) and shows a tray icon (pystray). All are optional: the UI
 # degrades to the system browser if the webview toolkit is unavailable.
 ui = ["pywebview>=5.0", "pystray>=0.19", "Pillow>=10.0"]
-win = ["pywin32>=306; sys_platform == 'win32'"]
+# pythonnet is pywebview's Windows (WinForms/WebView2) backend — without it the
+# native window cannot be created. pywin32 covers the service/event-log APIs.
+win = [
+    "pywin32>=306; sys_platform == 'win32'",
+    "pythonnet>=3.0; sys_platform == 'win32'",
+]
 package = ["pyinstaller>=6.0"]
 dev = ["pytest>=7.4"]
 

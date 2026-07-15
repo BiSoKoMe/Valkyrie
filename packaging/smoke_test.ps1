@@ -48,5 +48,13 @@ Write-Host "== service exe responds to unknown-arg without crashing =="
 & $svc bogus 2>&1 | Out-Null
 Assert ($LASTEXITCODE -eq 2) "Service exe rejects unknown arg cleanly (exit 2)"
 
+Write-Host "== UI can actually start its native window =="
+# Not just 'the file exists' — prove the SPA is bundled AND the webview backend
+# (pywebview + pythonnet/clr) and the WebView2 runtime are present, so the frozen
+# ValkyrieUI has a window to draw into instead of failing over to a browser.
+$uicheck = & $ui --selfcheck 2>&1
+Write-Host $uicheck
+Assert ($LASTEXITCODE -eq 0) "ValkyrieUI '--selfcheck' passes (native window can start)"
+
 Write-Host "Smoke test passed."
 exit 0

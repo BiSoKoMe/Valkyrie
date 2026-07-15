@@ -30,7 +30,7 @@ minimal signatures.
 
 import os
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 REPO_ROOT = os.path.abspath(os.getcwd())
 PKG = os.path.join(REPO_ROOT, "valkyrie")
@@ -80,6 +80,25 @@ HIDDEN += [
     "win32event", "servicemanager", "win32evtlog", "win32evtlogutil",
 ]
 
+# The native window will NOT start from a partial pywebview install:
+# collect_submodules only gathers .py modules, but pywebview ships JS assets and
+# its Windows backend needs pythonnet's native runtime (Python.Runtime.dll, the
+# CLR loader). collect_all pulls the data files AND binaries too. Without this
+# the frozen ValkyrieUI imports webview but fails to create a window — the exact
+# failure that made the installed app fall back to a browser. Best-effort so the
+# freeze still works on a box without these optional deps.
+BINARIES = []
+for pkg in ("webview", "pythonnet", "clr_loader", "proxy_tools"):
+    try:
+        d, b, h = collect_all(pkg)
+        DATAS += d
+        BINARIES += b
+        HIDDEN += h
+    except Exception:
+        pass
+# Explicit backend + CLR modules pywebview imports lazily on Windows.
+HIDDEN += ["clr", "webview.platforms.winforms", "webview.platforms.edgechromium"]
+
 EXCLUDES = ["tkinter", "pytest", "_pytest"]
 
 
@@ -87,7 +106,7 @@ def _analysis(entry):
     return Analysis(
         [os.path.join(HERE, entry)],
         pathex=[REPO_ROOT],
-        binaries=[],
+        binaries=BINARIES,
         datas=DATAS,
         hiddenimports=HIDDEN,
         hookspath=[],

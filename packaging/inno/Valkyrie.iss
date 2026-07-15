@@ -119,3 +119,39 @@ function InitializeSetup(): Boolean;
 begin
   Result := True;
 end;
+
+// The desktop app renders inside the Edge WebView2 runtime. It ships by default
+// on Windows 11 but can be absent on Windows 10, and without it ValkyrieUI has
+// no window to draw into. Detect it, and if missing, download + silently install
+// Microsoft's Evergreen bootstrapper during setup so the app "just opens".
+function WebView2Installed(): Boolean;
+var pv: String;
+begin
+  Result :=
+    RegQueryStringValue(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', pv) or
+    RegQueryStringValue(HKLM, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', pv) or
+    RegQueryStringValue(HKCU, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', pv);
+  if Result and (pv = '0.0.0.0') then
+    Result := False;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Boot: String;
+  ResultCode: Integer;
+begin
+  if (CurStep = ssInstall) and (not WebView2Installed()) then
+  begin
+    Boot := ExpandConstant('{tmp}\MicrosoftEdgeWebview2Setup.exe');
+    try
+      DownloadTemporaryFile(
+        'https://go.microsoft.com/fwlink/p/?LinkId=2124703',
+        'MicrosoftEdgeWebview2Setup.exe', '', nil);
+    except
+      // Offline or download blocked: the app itself detects the missing runtime
+      // at launch and offers to install it, so setup must not fail here.
+    end;
+    if FileExists(Boot) then
+      Exec(Boot, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
+end;
