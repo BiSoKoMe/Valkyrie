@@ -97,7 +97,7 @@ Check "ValkyrieUpdater --check runs (exit 11)" ($LASTEXITCODE -eq 11)
 Write-Host "== 9. service start (best effort; safe mode) =="
 & sc.exe start $service | Out-Null
 $running = $false
-for ($i=0; $i -lt 20; $i++) {
+for ($i=0; $i -lt 30; $i++) {
   Start-Sleep -Seconds 1
   if (((& sc.exe query $service) | Out-String) -match "RUNNING") { $running = $true; break }
 }

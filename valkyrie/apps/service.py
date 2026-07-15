@@ -135,8 +135,29 @@ def _load_win32_service():
 # ---------------------------------------------------------------------------
 
 def _sc(*args: str) -> int:
-    """Run ``sc.exe <args>`` and return its exit code (Windows only)."""
-    return subprocess.run(["sc", *args]).returncode
+    """Run ``sc.exe <args>`` and return its exit code (Windows only).
+
+    IMPORTANT: ``sc.exe`` option/value pairs (``binPath=``, ``start=``,
+    ``actions=`` …) must be passed as **two separate tokens** — the key ending
+    in ``=`` and then the value — never as one ``"binPath= value"`` string.
+    Combining them makes ``sc`` fail to parse the option, which silently leaves
+    the service unregistered. Callers here follow that rule.
+    """
+    rc, out = _sc_out(*args)
+    if rc != 0:
+        sys.stderr.write(f"sc {' '.join(args)} -> exit {rc}\n{out}\n")
+    return rc
+
+
+def _sc_out(*args: str) -> tuple[int, str]:
+    """Like :func:`_sc` but also returns combined stdout/stderr for diagnostics."""
+    p = subprocess.run(["sc", *args], capture_output=True, text=True)
+    return p.returncode, (p.stdout or "") + (p.stderr or "")
+
+
+def _service_exists() -> bool:
+    from ..service_manager import get_service_status
+    return get_service_status() != "not installed"
 
 
 def _service_binpath() -> str:
@@ -171,14 +192,24 @@ def control(action: str) -> int:
     if action == "stop":
         return _sc("stop", SERVICE_NAME)
     if action == "install":
+        binpath = _service_binpath()
+        # sc option/value pairs are SEPARATE tokens (key ends with '='). The
+        # binPath value is pre-quoted so the SCM parses a path containing spaces
+        # (e.g. C:\Program Files\Valkyrie\...) correctly.
         rc = _sc("create", SERVICE_NAME,
-                 f"binPath= {_service_binpath()}",
-                 "start= auto",
-                 f"DisplayName= {SERVICE_DISPLAY_NAME}")
+                 "binPath=", binpath,
+                 "start=", "auto",
+                 "DisplayName=", SERVICE_DISPLAY_NAME)
+        if rc != 0 and _service_exists():
+            # Already registered (typical on upgrade/reinstall): update its
+            # config instead of failing, so install is idempotent.
+            rc = _sc("config", SERVICE_NAME, "binPath=", binpath, "start=", "auto")
         if rc == 0:
             # Restart on crash: 5s, 10s, then every 30s — SCM-native recovery.
-            _sc("failure", SERVICE_NAME, "reset= 86400",
-                "actions= restart/5000/restart/10000/restart/30000")
+            _sc("failure", SERVICE_NAME, "reset=", "86400",
+                "actions=", "restart/5000/restart/10000/restart/30000")
+            _sc("description", SERVICE_NAME,
+                "Valkyrie endpoint protection engine.")
         return rc
     if action == "uninstall":
         _sc("stop", SERVICE_NAME)
