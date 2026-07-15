@@ -28,15 +28,30 @@ def app_version() -> str:
 def resource_path(*parts: str) -> Path:
     """Resolve a bundled read-only resource (icon, html, default config).
 
-    Works both from a source checkout and a frozen build. PyInstaller unpacks
-    data files under ``sys._MEIPASS``; a one-dir build keeps them next to the
-    executable.
+    Callers pass paths **relative to the ``valkyrie`` package** (e.g.
+    ``resource_path("web", "app", "index.html")``).
+
+    In a source checkout that is simply the package directory. In a frozen build
+    PyInstaller unpacks data files under ``sys._MEIPASS`` at the *destination*
+    path the spec gave them — and this project ships package resources under
+    ``valkyrie/…`` (spec ``datas`` dst ``"valkyrie/web/app"`` etc.), so the file
+    lives at ``_MEIPASS/valkyrie/web/app/index.html``, **not**
+    ``_MEIPASS/web/app/index.html``. Resolving only the latter is why the frozen
+    app reported ``spa=MISSING`` and could not draw its window. We therefore try
+    the ``valkyrie/``-prefixed location first and fall back to the bundle root,
+    returning whichever exists (or the primary candidate if neither does, so the
+    return is always a usable Path).
     """
     if is_frozen():
-        base = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+        meipass = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+        candidates = [meipass / "valkyrie", meipass]
     else:
-        base = Path(__file__).resolve().parent.parent  # the ``valkyrie`` package
-    return base.joinpath(*parts)
+        candidates = [Path(__file__).resolve().parent.parent]  # the ``valkyrie`` package
+    for base in candidates:
+        candidate = base.joinpath(*parts)
+        if candidate.exists():
+            return candidate
+    return candidates[0].joinpath(*parts)
 
 
 def print_banner(stream=None) -> None:

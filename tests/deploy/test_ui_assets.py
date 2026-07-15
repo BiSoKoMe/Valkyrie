@@ -91,6 +91,23 @@ def test_installer_provisions_vcredist_runtime():
     assert "VCRedistInstalled" in iss and "vc_redist.x64.exe" in iss
 
 
+def test_resource_path_finds_spa_in_frozen_layout(tmp_path, monkeypatch):
+    """Regression guard: a frozen build bundles package resources under
+    ``_MEIPASS/valkyrie/…`` (spec datas dst ``"valkyrie/web/app"``). resource_path
+    must resolve the SPA there — resolving only ``_MEIPASS/web/app`` is what made
+    the installed app report ``spa=MISSING`` and fail to draw its window."""
+    from valkyrie.apps import _common
+
+    (tmp_path / "valkyrie" / "web" / "app").mkdir(parents=True)
+    (tmp_path / "valkyrie" / "web" / "app" / "index.html").write_text("<html>", encoding="utf-8")
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    resolved = _common.resource_path("web", "app", "index.html")
+    assert resolved.exists(), f"SPA not resolved in frozen layout: {resolved}"
+    assert resolved == tmp_path / "valkyrie" / "web" / "app" / "index.html"
+
+
 def test_ui_never_browser_fallback_when_frozen():
     # Guard the fix for "the installed app opened a browser": in a frozen build
     # the no-webview path must show a native dialog, not open a browser.
