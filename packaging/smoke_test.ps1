@@ -50,7 +50,7 @@ Assert ($LASTEXITCODE -eq 2) "Service exe rejects unknown arg cleanly (exit 2)"
 
 Write-Host "== UI can actually start its native window =="
 # Prove the frozen build can create a window: the SPA is bundled AND pywebview +
-# its pythonnet/clr backend import. Run it through the *console* CLI (Valkyrie
+# its bundled-Chromium (Qt WebEngine) backend import. Run it through the *console* CLI (Valkyrie
 # is windowed — no stdout/exit code), which shares the same frozen runtime, so
 # the diagnosis is visible and the exit code reliable.
 $uicheck = & $cli ui-selfcheck 2>&1

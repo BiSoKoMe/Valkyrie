@@ -65,12 +65,12 @@ if os.path.isdir(_APP_SRC):
 DATAS = [(src, dst) for (src, dst) in _candidate_datas if os.path.exists(src)]
 
 # Dynamically-imported modules PyInstaller cannot see by static analysis.
-# ``webview`` (pywebview) is the native window host for Valkyrie; its platform
-# backends (Edge WebView2 via winforms) are imported dynamically, so collect the
-# whole package. It is optional — the UI degrades to the browser without it — so
-# a missing package must not fail the freeze.
+# ``webview`` (pywebview) hosts the window; it renders in Valkyrie's OWN bundled
+# Chromium via Qt WebEngine (pywebview 'qt' backend → qtpy → PySide6), NOT the
+# system Edge/WebView2 (ADR-0024).
 HIDDEN = []
-for pkg in ("uvicorn", "fastapi", "starlette", "dns", "pystray", "PIL", "webview"):
+for pkg in ("uvicorn", "fastapi", "starlette", "dns", "pystray", "PIL",
+            "webview", "qtpy"):
     try:
         HIDDEN += collect_submodules(pkg)
     except Exception:
@@ -80,15 +80,13 @@ HIDDEN += [
     "win32event", "servicemanager", "win32evtlog", "win32evtlogutil",
 ]
 
-# The native window will NOT start from a partial pywebview install:
-# collect_submodules only gathers .py modules, but pywebview ships JS assets and
-# its Windows backend needs pythonnet's native runtime (Python.Runtime.dll, the
-# CLR loader). collect_all pulls the data files AND binaries too. Without this
-# the frozen Valkyrie imports webview but fails to create a window — the exact
-# failure that made the installed app fall back to a browser. Best-effort so the
-# freeze still works on a box without these optional deps.
+# Bundle the ENTIRE Chromium renderer so the app is self-contained: PySide6's
+# Qt WebEngine ships QtWebEngineProcess(.exe), the Chromium blob, ICU data,
+# locales and translations as *data + binaries*, which collect_submodules alone
+# does not gather. collect_all pulls all of it. Without this the frozen app has
+# no engine to draw into. pywebview's JS assets are collected the same way.
 BINARIES = []
-for pkg in ("webview", "pythonnet", "clr_loader", "proxy_tools"):
+for pkg in ("webview", "PySide6", "shiboken6"):
     try:
         d, b, h = collect_all(pkg)
         DATAS += d
@@ -96,8 +94,13 @@ for pkg in ("webview", "pythonnet", "clr_loader", "proxy_tools"):
         HIDDEN += h
     except Exception:
         pass
-# Explicit backend + CLR modules pywebview imports lazily on Windows.
-HIDDEN += ["clr", "webview.platforms.winforms", "webview.platforms.edgechromium"]
+# Backend + Qt modules pywebview / qtpy import lazily.
+HIDDEN += [
+    "webview.platforms.qt",
+    "PySide6.QtCore", "PySide6.QtGui", "PySide6.QtWidgets",
+    "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineCore",
+    "PySide6.QtWebChannel", "PySide6.QtNetwork", "PySide6.QtPrintSupport",
+]
 
 EXCLUDES = ["tkinter", "pytest", "_pytest"]
 
