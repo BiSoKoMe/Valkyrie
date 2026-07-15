@@ -201,6 +201,36 @@ def _print_status_box(console, rows) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Full-stack profile ("merge all of them into one app")
+# ---------------------------------------------------------------------------
+
+def _apply_all_profile(args) -> None:
+    """Expand ``--all`` into the concrete set of always-safe subsystems.
+
+    ``--all`` is the "one app, everything on" switch: on top of the core that is
+    already on by default (DNS sinkhole, firewall, intelligence + application
+    trust, EDR, DoH detector, self-healing) it turns on the two high-value
+    subsystems that are otherwise opt-in — the **web dashboard** and **endpoint
+    telemetry** (process + network collectors). It deliberately does NOT enable
+    the invasive/irreversible extras (TLS interception + CA install, MAC
+    randomization, Windows-telemetry killing, forced no-leak DNS): a production
+    security tool must never perform those silently, so they stay explicit flags
+    the operator can add on top.
+
+    Only ever *enables* subsystems — it never overrides an explicit ``--no-*``
+    the user also passed, so ``--all --no-firewall`` still skips the firewall.
+    Idempotent and side-effect-free beyond mutating ``args``, so it is safe to
+    unit-test directly.
+    """
+    if not getattr(args, "all", False):
+        return
+    args.web = True
+    if not getattr(args, "no_edr", False):
+        # Endpoint telemetry only means anything with the EDR layer present.
+        args.endpoint = True
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -225,6 +255,13 @@ def main() -> None:
                         help="Server network interface for WireGuard NAT (default: eth0)")
     parser.add_argument("--test-dns", metavar="DOMAIN", nargs="?", const="google.com",
                         help="Self-test the DNS interceptor and exit (default domain: google.com)")
+    parser.add_argument("--all", "--full", dest="all", action="store_true",
+                        help="One app, everything on: the full protection stack "
+                             "(DNS + firewall + intelligence + app-trust + EDR + "
+                             "endpoint telemetry + web dashboard). This is what a "
+                             "bare double-click of Valkyrie.exe runs. Invasive "
+                             "extras (--tls, --mac-rand, --kill-telemetry) stay "
+                             "opt-in and can be added on top.")
     parser.add_argument("--web",      action="store_true",  help="Start web dashboard")
     parser.add_argument("--web-port", type=int, default=WEB_PORT, help=f"Web dashboard port (default: {WEB_PORT})")
     parser.add_argument("--web-host", type=str, default=WEB_HOST, help=f"Web dashboard host (default: {WEB_HOST})")
@@ -256,6 +293,20 @@ def main() -> None:
                         help="Export learned intelligence to data/intelligence_export.json, then exit")
     parser.add_argument("--no-intelligence", action="store_true",
                         help="Disable the self-learning intelligence layer")
+    parser.add_argument("--no-edr", action="store_true",
+                        help="Disable the EDR layer (incidents, hunting, response)")
+    parser.add_argument("--edr-plugin-dir", type=str, default="",
+                        help="Directory to load third-party EDR plugins from "
+                             "(detection/responder/enrichment). Opt-in; trusted code only")
+    parser.add_argument("--endpoint", action="store_true",
+                        help="Enable endpoint process telemetry: observe process "
+                             "starts and feed behavioral detections (LOLBins, "
+                             "Office-spawns-shell, temp-dir execution) into the EDR layer")
+    parser.add_argument("--incidents", action="store_true",
+                        help="Print current EDR incidents and exit")
+    parser.add_argument("--hunt", type=str, default="", metavar="HUNT",
+                        help="Run a saved threat hunt by id and exit "
+                             "(use --hunt list to see available hunts)")
     parser.add_argument("--download-lists", action="store_true",
                         help="Opt in to downloading external blocklist/IP feeds "
                              "(default: built-in seed list + learned intelligence, no downloads)")
@@ -276,7 +327,31 @@ def main() -> None:
                              "HTTP (only if TLS is terminated by a reverse proxy in front)")
     args = parser.parse_args()
 
+    # Frozen exe double-clicked with no arguments: run the complete stack so the
+    # single Valkyrie.exe "just works" as one app — DNS + firewall + intelligence
+    # + app-trust + EDR + endpoint telemetry + dashboard, browser auto-opens. The
+    # run_valkyrie.py entry point already injects --all in this case; this is a
+    # defensive belt-and-suspenders so the behaviour holds however the frozen app
+    # is launched. Running from source, or with any explicit flag, is unchanged.
+    # (len(sys.argv)==1 means "no args beyond the program name".)
+    if getattr(sys, "frozen", False) and len(sys.argv) == 1:
+        args.all = True
+
+    # Expand the --all profile into concrete subsystem flags (web + endpoint),
+    # honouring any --no-* the user also passed.
+    _apply_all_profile(args)
+
     console = Console()
+
+    # Surface any active config-file/environment overrides up front, so an
+    # operator can see at a glance that a non-default setting is in effect
+    # (and where it came from). No output at all on a stock deployment.
+    from . import config as _config
+    for _ov in getattr(_config, "CONFIG_OVERRIDES", []):
+        console.print(
+            f"[cyan]config:[/cyan] {_ov.key} = {_ov.value!r} "
+            f"[dim](from {_ov.source})[/dim]"
+        )
 
     # ------------------------------------------------------------------
     # Early-exit: WireGuard config generator
@@ -348,12 +423,68 @@ def main() -> None:
                 console.print(f"  Safe patterns    : {st['safe_patterns']:,}")
                 console.print(f"  Processes profiled: {st['baseline_processes']:,}")
                 console.print(f"  Baseline pairs   : {st['baseline_pairs']:,}")
+                at = st.get("app_trust") or {}
+                tiers = at.get("tiers") or {}
+                console.print(
+                    f"  App trust        : {at.get('tracked', 0):,} apps "
+                    f"(untrusted {tiers.get('untrusted', 0)}, "
+                    f"observing {tiers.get('observing', 0)}, "
+                    f"trusted {tiers.get('trusted', 0)})"
+                )
+                for c in at.get("top_concern", [])[:3]:
+                    console.print(
+                        f"      ⚠ {c['app']} — {c['tier']} (trust {c['trust']}, "
+                        f"flagged {c['flagged']}, blocked {c['blocked']})"
+                    )
                 if st["last_anomaly"]:
                     la = st["last_anomaly"]
                     console.print(f"  Last anomaly     : {la['domain']} ({la['decision']}, {la['score']})")
                     console.print(f"                     {la['explanation']}")
         finally:
             intel.stop()
+            store.stop()
+        return
+
+    # ------------------------------------------------------------------
+    # Early-exit: EDR incidents / threat hunt (read-only, then exit)
+    # ------------------------------------------------------------------
+    if args.incidents or args.hunt:
+        from .edr import EdrEngine
+        store = Store()
+        store.start()
+        engine = EdrEngine(store)
+        engine.start()
+        try:
+            if args.hunt:
+                if args.hunt == "list":
+                    console.print("[bold]Available threat hunts:[/bold]")
+                    for h in engine.saved_hunts():
+                        console.print(f"  [cyan]{h['id']:20s}[/cyan] {h['description']}")
+                else:
+                    res = engine.run_saved_hunt(args.hunt, limit=50)
+                    if res.get("error"):
+                        console.print(f"[red]{res['error']}[/red] "
+                                      f"(try --hunt list)")
+                    else:
+                        console.print(f"[bold]Hunt '{args.hunt}':[/bold] "
+                                      f"{res['count']} result(s)")
+                        for row in res.get("rows", [])[:50]:
+                            console.print(f"  {row}")
+            else:  # --incidents
+                incs = engine.list_incidents(limit=100)
+                if not incs:
+                    console.print("[dim]No incidents recorded yet.[/dim]")
+                else:
+                    console.print(f"[bold]{len(incs)} incident(s):[/bold]")
+                    for i in incs:
+                        col = {"critical": "red", "high": "red", "medium": "yellow",
+                               "low": "green"}.get(i["severity"], "white")
+                        console.print(
+                            f"  [{col}]{i['severity']:8s}[/{col}] "
+                            f"[{i['status']:13s}] {i['title']}  "
+                            f"[dim]({i['detection_count']} detections)[/dim]")
+        finally:
+            engine.stop()
             store.stop()
         return
 
@@ -747,23 +878,101 @@ def main() -> None:
         threading.Thread(target=_baseline_loop, daemon=True, name="baseline").start()
 
     # ------------------------------------------------------------------
+    # 9c. EDR layer — detection → incident → response on top of the sensors.
+    #     Subscribes to the live event stream and correlates detections into
+    #     incidents. Stays entirely local (state lives in the same DB).
+    # ------------------------------------------------------------------
+    edr_engine = None
+    process_collector = None
+    network_collector = None
+    from .config import EDR_MODE, EDR_CORRELATION_WINDOW, EDR_PLUGIN_DIR
+    if EDR_MODE and not args.no_edr:
+        _t = time.monotonic()
+        from .edr import EdrEngine
+        plugin_dir = args.edr_plugin_dir or (str(EDR_PLUGIN_DIR) if EDR_PLUGIN_DIR.exists() else "")
+        edr_engine = EdrEngine(
+            store,
+            intelligence = intelligence,
+            firewall     = firewall,
+            rules        = rules,
+            blocklist    = blocklist,
+            plugin_dir   = plugin_dir,
+            correlation_window_seconds = EDR_CORRELATION_WINDOW,
+        )
+        edr_engine.start()
+        _pi = edr_engine.plugins()
+        _tick(f"EDR active ({len(_pi['plugins'])} plugins, "
+              f"{len(_pi['actions'])} response actions)", _t)
+
+        # Endpoint process telemetry (opt-in via --endpoint): observe process
+        # starts and feed behavioral detections into the same correlation engine.
+        if args.endpoint:
+            _tp = time.monotonic()
+            from .process_telemetry import ProcessCollector
+            process_collector = ProcessCollector(
+                emit=lambda ev: edr_engine.ingest_telemetry(ev))
+            if process_collector.available():
+                process_collector.start()
+                _tick("Endpoint telemetry active (process collector)", _tp)
+            else:
+                process_collector = None
+                console.print("[yellow]Endpoint telemetry unavailable "
+                              "(psutil not installed)[/yellow]")
+
+            # Network connection telemetry: flag outbound connections to
+            # threat-intel IPs — the hard-coded-IP C2 case DNS never sees (and
+            # that the Windows in-process firewall does not block). Reuses the
+            # firewall's is_blocked_ip reputation set.
+            _tn = time.monotonic()
+            from .network_telemetry import NetworkCollector
+            network_collector = NetworkCollector(
+                emit=lambda ev: edr_engine.ingest_telemetry(ev),
+                ip_reputation=(firewall.is_blocked_ip if firewall is not None
+                               else None))
+            if network_collector.available():
+                network_collector.start()
+                _tick("Endpoint telemetry active (network collector)", _tn)
+            else:
+                network_collector = None
+    elif args.debug:
+        console.print("[yellow]EDR layer disabled (--no-edr)[/yellow]")
+
+    # ------------------------------------------------------------------
     # 10. Web dashboard (optional)
     # ------------------------------------------------------------------
     web_thread = None
+    web_state = None
     if args.web:
-        from .web.server import state as web_state, run_server
-        web_state.store          = store
-        web_state.firewall       = firewall
-        web_state.blocklist      = blocklist
-        web_state.start_time     = time.time()
-        web_state.mac_randomizer = mac_randomizer
-        web_state.zero_log       = zero_log
-        web_state.dns_port       = args.port
-        web_state.web_port       = args.web_port
-        web_state.intelligence   = intelligence
+        from .web.server import run_server
+        from .context import AppContext
+        # __main__ is the composition root: build the context, wire services in,
+        # and inject it into the web server (create_app/run_server), rather than
+        # mutating a module-global singleton.
+        web_state = AppContext(
+            store          = store,
+            firewall       = firewall,
+            blocklist      = blocklist,
+            start_time     = time.time(),
+            mac_randomizer = mac_randomizer,
+            zero_log       = zero_log,
+            dns_port       = args.port,
+            web_port       = args.web_port,
+            intelligence   = intelligence,
+            edr            = edr_engine,
+            process_collector = process_collector,
+            network_collector = network_collector,
+        )
+        if args.web_host not in ("127.0.0.1", "::1", "localhost"):
+            console.print(
+                f"[yellow]⚠ Web dashboard bound to {args.web_host} (off-loopback).[/yellow]\n"
+                f"  Live DNS/browsing history is reachable from the network. "
+                f"Off-loopback API and WebSocket calls now require the control "
+                f"token in [cyan]data/control_token.txt[/cyan] "
+                f"(header X-Valkyrie-Token or ?token=…)."
+            )
         web_thread = threading.Thread(
             target=run_server,
-            kwargs={"host": args.web_host, "port": args.web_port},
+            kwargs={"host": args.web_host, "port": args.web_port, "ctx": web_state},
             daemon=True,
             name="web-dashboard",
         )
@@ -840,6 +1049,7 @@ def main() -> None:
     # ------------------------------------------------------------------
     fleet_agent = None
     if args.fleet_agent:
+        import os as _os
         from .fleet.agent import FleetAgent
 
         def _fleet_status() -> dict:
@@ -851,12 +1061,22 @@ def main() -> None:
             }
             return s
 
+        # Remote response: a verified fleet command runs through the local EDR
+        # responder (real apply, audited). Inert unless the fleet policy public
+        # key is pinned via $VALKYRIE_FLEET_POLICY_PUBKEY.
+        def _fleet_command_runner(action: str, target: str):
+            if edr_engine is None:
+                return ("skipped", "EDR not enabled on this device")
+            r = edr_engine.respond(action, target, dry_run=False, operator="fleet")
+            return (r.get("status", "failed"), r.get("result", ""))
+
         fleet_agent = FleetAgent(
             server_url      = args.fleet_agent,
             status_provider = _fleet_status,
             console         = console,
+            policy_public_key_hex = _os.environ.get("VALKYRIE_FLEET_POLICY_PUBKEY", ""),
+            command_runner  = _fleet_command_runner,
         )
-        import os as _os
         enroll_tok = args.fleet_enroll_token or _os.environ.get(
             "VALKYRIE_FLEET_ENROLL_TOKEN", "")
         if fleet_agent.is_enrolled() or fleet_agent.enroll(enroll_tok):
@@ -899,6 +1119,17 @@ def main() -> None:
     if not args.no_firewall:
         status_rows.append(("Firewall", True, f"{firewall.count():,} IP ranges"))
     status_rows.append(("Behavioral AI", True, "active"))
+    if edr_engine is not None:
+        _es = edr_engine.stats()
+        status_rows.append(("EDR", True,
+                            f"{_es['plugins']} plugins, {_es['incidents_open']} open incidents"))
+    if process_collector is not None or network_collector is not None:
+        _sensors = []
+        if process_collector is not None:
+            _sensors.append("process")
+        if network_collector is not None:
+            _sensors.append("network")
+        status_rows.append(("Endpoint Telemetry", True, " + ".join(_sensors)))
     if intelligence is not None:
         _ist = intelligence.status()
         if _ist["learning"]:
@@ -976,6 +1207,8 @@ def main() -> None:
             healer.stop()
         if fleet_agent is not None:
             fleet_agent.stop()
+        if edr_engine is not None:
+            edr_engine.stop()
         if intelligence:
             intelligence.stop()
         firewall.stop()

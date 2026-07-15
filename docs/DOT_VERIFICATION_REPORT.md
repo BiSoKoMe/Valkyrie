@@ -1,6 +1,6 @@
 # DNS-over-TLS on Unbound Upstream — Verification Report
 
-**Task 2. Branch:** `claude/valkyrie-repo-cleanup-wkijf9`
+**Task 2.**
 **Goal:** Unbound's own upstream queries leave the machine **encrypted on 853**,
 not plaintext 53. Config + on-the-wire verification (no code change; `resolver.py`
 and `dns_interceptor.py` untouched).

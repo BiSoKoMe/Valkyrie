@@ -1,5 +1,6 @@
 """Central configuration — all constants, paths, and defaults live here."""
 
+import sys
 from pathlib import Path
 
 from .platform_paths import get_layout
@@ -16,6 +17,14 @@ from .platform_paths import get_layout
 _LAYOUT = get_layout().ensure()
 
 BASE_DIR = _LAYOUT.install_dir      # code / resources root (read-only when installed)
+# Read-only *bundled* assets (dashboards, default rules, blocklists). A frozen
+# one-file build unpacks these to the PyInstaller extraction dir
+# (``sys._MEIPASS``); a one-dir build or a source checkout keeps them alongside
+# the code. Only differs from BASE_DIR for a one-file frozen build.
+if getattr(sys, "frozen", False):
+    BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR))
+else:
+    BUNDLE_DIR = BASE_DIR
 DATA_DIR = _LAYOUT.data_dir         # shared mutable root (ProgramData when installed)
 LOG_DIR = _LAYOUT.log_dir           # dedicated log directory
 CONFIG_DIR = _LAYOUT.config_dir     # machine-wide config
@@ -201,13 +210,33 @@ FIREWALL_DOH_IPS = [
 FIREWALL_MAX_AGE_DAYS = 1            # refresh daily
 FIREWALL_IP_PATH      = DATA_DIR / "blocked_ips.txt"
 
-# CIDRs that must never be blocked (local network, loopback, upstream DNS)
+# CIDRs that must never be blocked, no matter what a threat-intel feed claims.
+#
+# Threat feeds are not clean: they occasionally list reserved, documentation, or
+# bogon ranges (RFC 5737 test-nets show up surprisingly often). Firewalling those
+# is at best pointless and at worst actively harmful — blocking 169.254.0.0/16
+# breaks DHCP/APIPA fallback, 100.64.0.0/10 breaks carrier-grade NAT, 224.0.0.0/4
+# breaks multicast (mDNS/SSDP). This set is applied at feed-parse time AND on the
+# cache-read path (see firewall.load_ip_blocklist) so a protected range can never
+# reach the enforcement set, whatever the source.
 FIREWALL_NEVER_BLOCK = [
+    # Private / local (RFC 1918) + loopback + link-local
     "127.0.0.0/8",
     "10.0.0.0/8",
     "172.16.0.0/12",
     "192.168.0.0/16",
-    "169.254.0.0/16",   # link-local
+    "169.254.0.0/16",   # link-local (RFC 3927) — APIPA
+    # Special-use / documentation / bogon ranges that must never be treated as
+    # routable threat destinations (RFC 6890 and friends).
+    "0.0.0.0/8",        # "this network" (RFC 1122)
+    "100.64.0.0/10",    # carrier-grade NAT (RFC 6598)
+    "192.0.0.0/24",     # IETF protocol assignments (RFC 6890)
+    "192.0.2.0/24",     # TEST-NET-1 documentation (RFC 5737)
+    "198.18.0.0/15",    # benchmarking (RFC 2544)
+    "198.51.100.0/24",  # TEST-NET-2 documentation (RFC 5737)
+    "203.0.113.0/24",   # TEST-NET-3 documentation (RFC 5737)
+    "224.0.0.0/4",      # multicast (RFC 5771) — mDNS/SSDP live here
+    "240.0.0.0/4",      # reserved / future use, incl. 255.255.255.255 broadcast
     DNS_UPSTREAM,       # upstream resolver — blocking it breaks forwarding
 ]
 
@@ -294,12 +323,14 @@ SCAN_CACHE_TTL_HOURS:    int   = 24
 # ---------------------------------------------------------------------------
 # Web dashboard / control API
 # ---------------------------------------------------------------------------
-# In the installed/portable product the dashboard is the loopback control API
-# the UI/CLI talk to (ADR-0001), so it must bind 127.0.0.1 — never a routable
-# interface. Only a developer checkout keeps the historical 0.0.0.0 bind (handy
-# for reaching the dashboard from another device on the dev LAN).
-WEB_HOST = "127.0.0.1" if DEPLOY_MODE in ("installed", "portable") else "0.0.0.0"
-WEB_PORT = 8080
+# Loopback by default (ADR-0001: this dashboard is also the control API the UI
+# and CLI talk to). It exposes live DNS/browsing history, system status, and
+# control buttons; binding 0.0.0.0 would let any device on the LAN read that
+# feed. Opt into LAN / router-wide exposure explicitly with --web-host 0.0.0.0 —
+# which then additionally requires the per-process control token for every
+# off-loopback API and WebSocket call (see web/server.py).
+WEB_HOST = "127.0.0.1"
+WEB_PORT = 8090        # dashboard + /edr console; matches the daily-use scripts
 
 # ---------------------------------------------------------------------------
 # Windows service
@@ -424,6 +455,51 @@ INTEL_GOOD_AFTER_ALLOWS = 5       # clean allows before a domain is remembered g
 SELF_HEAL_INTERVAL      = 30      # seconds between component health checks
 
 # ---------------------------------------------------------------------------
+# Application trust (zero-trust per-application reputation)
+# ---------------------------------------------------------------------------
+# A coherence layer over the signals Valkyrie already produces: every
+# application starts UNTRUSTED and earns trust only by demonstrating sustained,
+# clean behaviour over time, while a single adverse event (a block, a flag)
+# sharply reduces it. Trust is derived purely from the existing local DNS-decision
+# stream — it collects no new data and sends nothing off the machine.
+#
+# The scoring is deliberately ASYMMETRIC (earn slow, lose fast): reaching the
+# "trusted" tier needs dozens of clean events AND real observation time, but one
+# block roughly halves the score. This is the concrete implementation of the
+# mission's "policies become more restrictive when behaviour changes".
+APP_TRUST_ENABLED       = True    # run the engine (observe + score; no enforcement)
+# Enforcement is OPT-IN and OFF by default so the committed behaviour is
+# unchanged. When True, the DNS pipeline escalates an already-'flagged' verdict
+# to 'blocked' for an UNTRUSTED application only — it never turns an 'allowed'
+# decision into a block, so it cannot break working software.
+APP_TRUST_ENFORCE       = False
+APP_TRUST_ALLOW_REWARD  = 0.02    # diminishing trust gain per clean allowed event
+APP_TRUST_FLAG_PENALTY  = 0.15    # trust lost per flagged event
+APP_TRUST_BLOCK_PENALTY = 0.50    # trust lost per blocked/behavioral event (craters)
+APP_TRUST_OBSERVING_SCORE = 0.30  # score at/above which an app leaves "untrusted"
+APP_TRUST_TRUSTED_SCORE   = 0.70  # score at/above which an app may become "trusted"
+# Age gate: an app cannot reach the "trusted" tier — however high its score —
+# until it has been observed for at least this long. A burst of clean lookups in
+# one minute must not fast-track trust; trust is "earned through observation".
+APP_TRUST_MIN_TRUST_AGE_SECONDS = 86_400   # 24h
+APP_TRUST_FLUSH_INTERVAL = 30     # seconds between SQLite flushes of trust state
+APP_TRUST_MAX_TRACKED_DOMAINS = 1024  # per-app session domain set cap (breadth metric)
+
+# ---------------------------------------------------------------------------
+# EDR layer (detection -> incident -> response, on top of the existing sensors)
+# ---------------------------------------------------------------------------
+# The EDR layer subscribes to the live DNS-decision stream, runs detection
+# plugins, and correlates the results into incidents with timelines. It adds no
+# new sensing — it interprets what Valkyrie already sees — and stays entirely
+# local (its state lives in the same SQLite DB, so zero-log RAM mode covers it).
+EDR_MODE                    = True     # master switch for the EDR/SOC layer
+EDR_CORRELATION_WINDOW      = 600      # seconds: a detection folds into an open
+                                       # incident sharing its category + entity/process
+# Directory scanned for third-party plugins (detection/responder/enrichment).
+# Empty by default — discovery is opt-in and only from a directory you control.
+EDR_PLUGIN_DIR              = DATA_DIR / "plugins"
+
+# ---------------------------------------------------------------------------
 # Bucket-B: third-party co-occurrence signal (SIGNAL_DESIGN_REPORT.md)
 # ---------------------------------------------------------------------------
 # Catches tracker subdomains hanging off mixed-use parents (tr.snapchat.com,
@@ -473,3 +549,29 @@ INFRA_ALLOWLIST: frozenset[str] = frozenset({
 UI_REFRESH_RATE     = 4           # Rich live refresh per second
 UI_MAX_TABLE_ROWS   = 30          # rows visible in each dashboard table
 UI_STATS_PANEL_ROWS = 8
+
+# ---------------------------------------------------------------------------
+# Layered overrides (config file / environment) — applied LAST so they win over
+# the documented defaults above. See valkyrie/settings.py for precedence and the
+# list of overridable settings. This block is deliberately at the end of the
+# module: Python finishes executing config.py (including these re-bindings)
+# before any `from .config import X` elsewhere resolves, so every consumer
+# transparently sees the resolved value with no change on their side.
+#
+# With no config file and no VALKYRIE_* environment variables this is a no-op
+# and every constant keeps exactly the default declared above.
+# ---------------------------------------------------------------------------
+from . import settings as _settings   # noqa: E402  (intentional late import)
+
+CONFIG_OVERRIDES: "list[_settings.Override]" = []
+try:
+    _base_settings = {s.key: globals()[s.key] for s in _settings.SPECS}
+    _resolved_settings, CONFIG_OVERRIDES = _settings.load(
+        _base_settings, config_dir=DATA_DIR
+    )
+    globals().update(_resolved_settings)
+except _settings.ConfigError as _cfg_exc:
+    # Fail loud on an explicitly-bad override rather than silently run a
+    # security tool on a misconfiguration. A missing file / unset var never
+    # reaches here — those simply leave the defaults in place.
+    raise SystemExit(f"[valkyrie] invalid configuration: {_cfg_exc}")

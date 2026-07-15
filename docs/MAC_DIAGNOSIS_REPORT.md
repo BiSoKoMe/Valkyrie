@@ -1,7 +1,6 @@
 # MAC Randomizer — Live-Write Diagnosis Report
 
 **Task 1, Phase 1 (diagnosis only — no edits applied to `mac_randomizer.py`).**
-**Branch:** `claude/valkyrie-repo-cleanup-wkijf9`
 **Machine:** `LAPTOP-56ETIOCV`, Windows 11, real hardware.
 **Method:** read-only registry reads, live replication of the real code paths,
 `list2cmdline` inspection of the exact commands issued, and a safe empirical

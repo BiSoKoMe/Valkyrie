@@ -1,0 +1,51 @@
+@echo off
+REM ===================================================================
+REM  Build Valkyrie.exe  -  a single self-contained Windows executable
+REM  bundling the whole app, including the EDR / security-operations
+REM  layer and the web console.
+REM
+REM  Run this ON WINDOWS (PyInstaller does not cross-compile). You need
+REM  Python 3.10+ on PATH. The result is dist\Valkyrie.exe.
+REM ===================================================================
+setlocal
+
+echo.
+echo  [1/3] Installing build + runtime dependencies...
+python -m pip install --upgrade pip >nul
+python -m pip install -r requirements_modular.txt pyinstaller
+if errorlevel 1 goto :fail
+
+REM cryptography enables signed remote-response over the fleet (small, so it is
+REM bundled by default). Local response and the offline analyst work without it.
+python -m pip install cryptography
+
+echo.
+echo  [2/3] Building Valkyrie.exe with PyInstaller...
+python -m PyInstaller --clean --noconfirm valkyrie.spec
+if errorlevel 1 goto :fail
+
+echo.
+echo  [3/3] Done.
+echo.
+if exist dist\Valkyrie.exe (
+    echo  Built:  dist\Valkyrie.exe
+    echo.
+    echo  One app, everything on: just double-click Valkyrie.exe (or run it
+    echo  with no arguments) and the full stack starts - DNS, firewall,
+    echo  intelligence, app-trust, EDR, endpoint telemetry and the dashboard.
+    echo.
+    echo  Quick check:
+    echo      dist\Valkyrie.exe --hunt list        (read-only, exits)
+    echo      dist\Valkyrie.exe --all              (explicit full stack)
+    echo.
+    echo  The exe keeps its data\ folder, valkyrie_rules.yaml and logs
+    echo  next to itself - copy the whole dist\ folder to deploy.
+) else (
+    echo  WARNING: dist\Valkyrie.exe was not produced - check the log above.
+)
+goto :eof
+
+:fail
+echo.
+echo  BUILD FAILED - see the error above.
+exit /b 1

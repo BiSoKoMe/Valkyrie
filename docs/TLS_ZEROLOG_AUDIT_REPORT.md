@@ -1,6 +1,6 @@
 # TLS Inspector + Zero-Log Mode — Audit Report
 
-**Date:** 2026-07-08. **Branch:** `claude/valkyrie-repo-cleanup-wkijf9`.
+**Date:** 2026-07-08.
 **Scope:** `valkyrie/tls_inspector.py` (optional HTTPS interception via
 mitmproxy) and `valkyrie/zero_log.py` (RAM-only "no disk writes" mode).
 **Method:** empirical, on this machine — mitmproxy 12.2.3 is installed here,

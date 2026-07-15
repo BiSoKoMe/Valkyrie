@@ -21,7 +21,7 @@ winotify>=1.1.0
 
 
 
- #  .\start_all.bat
- #  .\stop_all.bat
+ #  .\start_valkyrie.bat
+ #  .\stop_valkyrie.bat
 
  #  python -m valkyrie --kill-telemetry
