@@ -258,7 +258,17 @@ def _run_webview(bridge: Bridge, intro: bool, hidden: bool = False) -> bool:
     autostart path, where protection is already running and the user opens the
     window only when they want it."""
     index = _app_index()
-    if index is None:
+    # Diagnostics: record exactly which SPA path we resolved (and whether it
+    # exists) so a "File not found" in the window is never a mystery. Handing
+    # WebView2 a non-existent path is what produces the Edge ERR_FILE_NOT_FOUND
+    # page, so we refuse to do it and fall back to a native dialog instead.
+    try:
+        from .. import winlog
+        winlog.info(f"UI: SPA index -> {index} (exists={bool(index and index.exists())}, "
+                    f"frozen={is_frozen()})", event_id=1100)
+    except Exception:
+        pass
+    if index is None or not index.exists():
         return False
     try:
         import webview
