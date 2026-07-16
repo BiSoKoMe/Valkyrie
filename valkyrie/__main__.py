@@ -231,6 +231,34 @@ def _apply_all_profile(args) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Non-fatal subsystem bringup
+# ---------------------------------------------------------------------------
+
+def _bringup_warn(console, component: str, exc: BaseException) -> None:
+    """A subsystem failed to start. Log it everywhere useful and CONTINUE.
+
+    A single optional subsystem (the DNS sinkhole, the IP firewall, the local
+    resolver) must never abort the whole engine — and with it the loopback
+    control API the desktop app relies on to see that protection is up. When the
+    engine ran under the Service Control Manager, an unhandled exception here
+    used to kill the engine thread while the service still showed RUNNING, so the
+    UI could never connect and START looked like it failed. Degrade instead: the
+    remaining subsystems (behavioural, intelligence, EDR, control API) keep
+    running, and the reason is written to Valkyrie's log for the Logs page.
+    """
+    msg = f"{component} failed to start: {exc!r}"
+    try:
+        console.print(f"[yellow]⚠ {msg} — continuing without it.[/yellow]")
+    except Exception:
+        pass
+    try:
+        from . import winlog
+        winlog.warning(f"engine bringup: {msg}", event_id=2001)
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -639,9 +667,12 @@ def main() -> None:
     _t = time.monotonic()
     firewall = FirewallManager(console=_verbose)
     if not args.no_firewall:
-        firewall.start(console=_verbose,
-                       allow_download=True if args.download_lists else None)
-        _tick("Firewall ready", _t)
+        try:
+            firewall.start(console=_verbose,
+                           allow_download=True if args.download_lists else None)
+            _tick("Firewall ready", _t)
+        except Exception as exc:  # noqa: BLE001 - never abort engine startup
+            _bringup_warn(console, "firewall", exc)
     elif args.debug:
         console.print("[yellow]Firewall disabled (--no-firewall)[/yellow]")
 
@@ -655,12 +686,17 @@ def main() -> None:
     if not args.no_unbound:
         _t = time.monotonic()
         unbound = UnboundManager(console=_verbose)
-        if unbound.start():
+        try:
+            unbound_started = unbound.start()
+        except Exception as exc:  # noqa: BLE001 - resolver is optional, never fatal
+            _bringup_warn(console, "unbound resolver", exc)
+            unbound_started = False
+        if unbound_started:
             unbound_ok = True
             dns_upstream_host, dns_upstream_port = unbound.upstream_addr()
             _tick("Unbound resolver ready", _t)
         else:
-            _tick("Unbound skipped (not installed)", _t)
+            _tick("Unbound skipped (not available)", _t)
     elif args.debug:
         console.print("[yellow]Unbound disabled (--no-unbound)[/yellow]")
 
@@ -826,8 +862,16 @@ def main() -> None:
                     f"  [cyan]sudo iptables -t nat -A OUTPUT -p udp --dport 53 "
                     f"-j REDIRECT --to-port {args.port}[/cyan]"
                 )
-        except PermissionError:
-            console.print(f"[red]✗ Cannot bind port {args.port} — try sudo or use --port 5353[/red]")
+        except OSError as exc:
+            # ANY bind failure — port already in use (WinError 10048), access
+            # denied (10013), or PermissionError — must not abort the engine.
+            # Without this, a busy DNS port crashed the whole service before the
+            # control API came up, so the desktop app timed out on START. Degrade
+            # to "no sinkhole"; the firewall/behavioural/intelligence layers and
+            # the control API keep running.
+            console.print(f"[red]✗ DNS interceptor could not bind port {args.port} "
+                          f"({exc}); continuing without the DNS sinkhole.[/red]")
+            _bringup_warn(console, "dns_interceptor", exc)
             dns_server = None
     elif args.debug:
         console.print("[yellow]DNS interceptor disabled (--no-dns)[/yellow]")
