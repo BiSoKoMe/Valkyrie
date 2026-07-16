@@ -138,6 +138,7 @@
       checkUpdate: async () => { const b = bridge(); if (b) { try { return await b.check_update(); } catch (_) {} } return { available: false }; },
       telemetryKill: async () => { const b = bridge(); if (b && b.telemetry_kill) { try { return await b.telemetry_kill(); } catch (_) {} } return null; },
       telemetryRestore: async () => { const b = bridge(); if (b && b.telemetry_restore) { try { return await b.telemetry_restore(); } catch (_) {} } return null; },
+      systemLog: async () => { const b = bridge(); if (b && b.system_log) { try { return await b.system_log(); } catch (_) {} } return { path: "", lines: [] }; },
       openExternal: (u) => { const b = bridge(); if (b) { b.open_external(u); } else { window.open(u, "_blank"); } },
       window: {
         minimize: () => { const b = bridge(); b && b.minimize && b.minimize(); },
@@ -282,13 +283,62 @@
       ]));
     });
 
+    // ---- live traffic pulse: a real sparkline off the event stream + the
+    // three numbers that matter, so the home screen shows a living pulse of
+    // protection rather than a static button. ----
+    const metricDefs = [
+      { key: "dns_blocked", label: "Blocked today", cls: "" },
+      { key: "fw_blocked", label: "Threats stopped", cls: "hmetric--bad" },
+      { key: "allowed", label: "Requests allowed", cls: "hmetric--ok" },
+    ];
+    const metricNodes = {};
+    const metricsRow = el("div", { class: "hero-metrics" }, metricDefs.map((m) => {
+      const v = el("div", { class: "hmetric__v", text: "0" });
+      metricNodes[m.key] = v;
+      return el("div", { class: "hmetric " + m.cls }, [v, el("div", { class: "hmetric__l", text: m.label })]);
+    }));
+
+    const SVGNS = "http://www.w3.org/2000/svg";
+    const spark = document.createElementNS(SVGNS, "svg");
+    spark.setAttribute("class", "spark"); spark.setAttribute("viewBox", "0 0 100 32"); spark.setAttribute("preserveAspectRatio", "none");
+    const sparkArea = document.createElementNS(SVGNS, "path"); sparkArea.setAttribute("class", "spark__area");
+    const sparkLine = document.createElementNS(SVGNS, "path"); sparkLine.setAttribute("class", "spark__line");
+    spark.append(sparkArea, sparkLine);
+
+    const liveDot = el("span", { class: "livedot" });
+    const pulseCard = el("div", { class: "card pulse" }, [
+      el("div", { class: "pulse__head" }, [
+        el("div", { class: "pulse__title" }, [liveDot, "Live traffic"]),
+        el("div", { class: "pulse__meta", text: "recent minutes" }),
+      ]),
+      metricsRow, spark,
+    ]);
+
+    function renderSpark(events) {
+      const now = Date.now(), windowMs = 6 * 60 * 1000, N = 28, W = 100, H = 32;
+      const buckets = new Array(N).fill(0);
+      (events || []).forEach((ev) => {
+        const t = Date.parse(ev.timestamp); if (isNaN(t)) return;
+        const age = now - t; if (age < 0 || age > windowMs) return;
+        buckets[clamp(N - 1 - Math.floor((age / windowMs) * N), 0, N - 1)]++;
+      });
+      const max = Math.max(1, ...buckets), step = W / (N - 1);
+      const pts = buckets.map((b, i) => [i * step, H - (b / max) * (H - 4) - 2]);
+      sparkLine.setAttribute("d", pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(2) + " " + p[1].toFixed(2)).join(" "));
+      sparkArea.setAttribute("d", "M0 " + H + " " + pts.map((p) => "L" + p[0].toFixed(2) + " " + p[1].toFixed(2)).join(" ") + " L" + W + " " + H + " Z");
+    }
+    renderSpark([]);
+
     const feedPreview = el("div", { class: "feed" });
     const activitySection = el("div", null, [
       el("div", { class: "section-head" }, [el("h3", { text: "Live activity" }), el("span", { class: "link muted", text: "Newest first" })]),
       el("div", { class: "card" }, feedPreview),
     ]);
 
-    host.append(head("Overview", null, "Home"), hero,
+    const hr = new Date().getHours();
+    const greeting = hr < 5 ? "Good night" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
+
+    host.append(head("Overview", null, greeting), hero, pulseCard,
       el("div", { class: "section-head" }, [el("h3", { text: "Today" }), el("span", { class: "link muted", text: "since midnight" })]),
       statGrid, activitySection);
 
@@ -367,6 +417,10 @@
       onLive(live) {
         const s = live.status || {}, st = live.stats || {};
         STATS.forEach((k) => { const v = st[k.key]; if (v != null) animateCount(statValues[k.key], v); });
+        // live traffic pulse
+        metricDefs.forEach((m) => { const v = st[m.key]; if (v != null) animateCount(metricNodes[m.key], v); });
+        renderSpark(live.events || []);
+        pulseCard.classList.toggle("is-live", !!s.protecting);
         // reconcile control with reality (unless mid-transition by the user)
         if (!busy) {
           if (s.protecting && state !== "on") { setControl("on"); setModules(true); }
@@ -619,6 +673,28 @@
   /* ---- Logs ---- */
   function LogsPage(host) {
     host.append(head("Logs", "The raw decision stream, for when you want the detail. Search by domain, app, or decision.", "Everything"));
+
+    // System log: service + engine lifecycle (starts, stops, and any crash
+    // reason), read straight off disk. Shows even when protection is down — this
+    // is where a failed start explains itself.
+    const sysCard = el("div", { class: "card", style: "margin-bottom:16px" });
+    sysCard.appendChild(el("div", { class: "section-head", style: "margin:0 0 8px" }, el("h3", { text: "System" })));
+    const sysBox = el("pre", { class: "syslog" });
+    sysBox.textContent = "Reading system log…";
+    sysCard.appendChild(sysBox);
+    const sysPath = el("div", { class: "syslog__path" });
+    sysCard.appendChild(sysPath);
+    host.append(sysCard);
+    (async () => {
+      try {
+        const sl = await Data.systemLog();
+        const lines = (sl && sl.lines) || [];
+        sysBox.textContent = lines.length ? lines.join("\n") : "No system log entries yet.";
+        sysPath.textContent = (sl && sl.path) || "";
+        sysBox.scrollTop = sysBox.scrollHeight;
+      } catch (_) { sysBox.textContent = "Could not read the system log."; }
+    })();
+
     const search = el("input", { type: "text", placeholder: "Filter by domain, app or decision…" });
     host.append(el("div", { class: "searchbar" }, [icon("i-logs"), search]));
     const card = el("div", { class: "card" }), feed = el("div", { class: "feed" });

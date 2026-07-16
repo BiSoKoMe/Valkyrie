@@ -1,0 +1,1273 @@
+"""Entry point — python -m valkyrie.
+
+
+Wires all components together and starts the engine.
+
+Usage:
+  python -m valkyrie              # full shield (DNS + behavioral + DoH detection)
+  python -m valkyrie --update     # force blocklist update then exit
+  python -m valkyrie --no-dns     # skip DNS interceptor (behavioral + DoH only)
+  python -m valkyrie --port 5353  # custom DNS listen port
+  python -m valkyrie --no-ui      # headless mode (log to stdout)
+"""
+
+from __future__ import annotations
+
+import sys
+if sys.stdout.encoding != "utf-8":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if sys.stderr.encoding != "utf-8":
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+import argparse
+import platform
+import subprocess
+import threading
+import time
+import webbrowser
+
+
+# ---------------------------------------------------------------------------
+# Dependency check — fail loudly before importing anything
+# ---------------------------------------------------------------------------
+
+_REQUIRED = {
+    "psutil":   "pip install psutil",
+    "rich":     "pip install rich",
+    "yaml":     "pip install pyyaml",
+    "dns":      "pip install dnspython",
+}
+
+_missing = []
+for mod, install_cmd in _REQUIRED.items():
+    try:
+        __import__(mod)
+    except ImportError:
+        _missing.append((mod, install_cmd))
+
+if _missing:
+    print("Missing dependencies — install them and retry:\n")
+    for mod, cmd in _missing:
+        print(f"  {mod:12s}  →  {cmd}")
+    sys.exit(1)
+
+
+# ---------------------------------------------------------------------------
+# Local imports (after dependency check)
+# ---------------------------------------------------------------------------
+
+from rich.console import Console
+
+from .behavioral import BehavioralEngine
+from .blocklist import BlocklistManager
+from .config import (
+    DATA_DIR,
+    DNS_LISTEN_HOST,
+    DNS_LISTEN_PORT,
+    INTELLIGENCE_MODE,
+    WEB_HOST,
+    WEB_PORT,
+)
+from .dns_interceptor import DNSInterceptor
+from .doh_detector import DoHDetector
+from .firewall import FirewallManager
+from .process_watcher import ProcessWatcher
+from .resolver import UnboundManager
+from .rules import RulesLoader
+from .store import Store
+from .ui import Dashboard
+from .wireguard import WireGuardConfig
+
+
+# ---------------------------------------------------------------------------
+# Windows firewall helper
+# ---------------------------------------------------------------------------
+
+def _add_windows_firewall_rule(port: int, console=None) -> None:
+    """Add inbound + outbound UDP allow rules for Valkyrie DNS (non-fatal).
+
+    `console` may be None (normal, quiet startup); when None, per-rule output
+    is suppressed and only the firewall changes are applied.
+    """
+    def _say(msg: str) -> None:
+        if console is not None:
+            console.print(msg)
+
+    if platform.system() != "Windows":
+        return
+
+    rules = [
+        # Inbound: accept DNS queries arriving at our listen port
+        {"name": f"Valkyrie DNS Inbound UDP {port}", "dir": "in",
+         "protocol": "UDP", "localport": str(port)},
+        # Outbound UDP: forward queries to upstream resolvers
+        {"name": "Valkyrie DNS Outbound UDP", "dir": "out",
+         "protocol": "UDP", "remoteport": "53"},
+        # Outbound TCP: TCP fallback when UDP is blocked/dropped
+        {"name": "Valkyrie DNS Outbound TCP", "dir": "out",
+         "protocol": "TCP", "remoteport": "53"},
+    ]
+
+    for rule in rules:
+        args = [
+            "netsh", "advfirewall", "firewall", "add", "rule",
+            f"name={rule['name']}",
+            f"dir={rule['dir']}",
+            "action=allow",
+            f"protocol={rule['protocol']}",
+            "profile=any",
+        ]
+        if "localport" in rule:
+            args.append(f"localport={rule['localport']}")
+        if "remoteport" in rule:
+            args.append(f"remoteport={rule['remoteport']}")
+        try:
+            subprocess.run(args, check=True, capture_output=True)
+            _say(f"[green]✓[/green] Firewall rule: {rule['name']}")
+        except subprocess.CalledProcessError as exc:
+            _say(f"[dim]Firewall rule skipped ({rule['name']}): "
+                 f"{exc.stderr.decode(errors='replace').strip()}[/dim]")
+        except FileNotFoundError:
+            _say("[dim]netsh not found — skipping firewall rules[/dim]")
+            break
+
+
+# ---------------------------------------------------------------------------
+# Upstream reachability probe
+# ---------------------------------------------------------------------------
+
+def _test_upstream() -> bool:
+    """Send a raw UDP DNS query for github.com to verify outbound port 53 works.
+
+    Uses a hand-crafted wire packet so this works even if dnspython is broken.
+    Returns True if any upstream responds within 2 seconds.
+    """
+    import socket, struct
+    # Minimal A-record query for github.com (transaction ID 0xAABB)
+    wire = (b'\xaa\xbb\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00'
+            b'\x06github\x03com\x00\x00\x01\x00\x01')
+    for upstream in ["40.54.1.13", "8.8.8.8", "1.1.1.1"]:
+        sock = None
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.settimeout(2.0)
+            sock.sendto(wire, (upstream, 53))
+            sock.recvfrom(4096)
+            return True
+        except OSError:
+            # Unreachable/timeout for this upstream — try the next one.
+            continue
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Startup status box
+# ---------------------------------------------------------------------------
+
+def _print_status_box(console, rows) -> None:
+    """Render the boxed "VALKYRIE IS RUNNING" summary from live service rows.
+
+    Args:
+        console: Rich console to print to.
+        rows:    list of (label, ok, detail) tuples — ok=False renders a red ✗.
+    """
+    from rich import box as _box
+    from rich.panel import Panel
+    from rich.table import Table
+
+    grid = Table.grid(padding=(0, 2))
+    grid.add_column(justify="left", no_wrap=True)
+    grid.add_column(justify="center", no_wrap=True)
+    grid.add_column(justify="left")
+    for label, ok, detail in rows:
+        mark = "[green]✓[/green]" if ok else "[red]✗[/red]"
+        grid.add_row(f"[bold]{label}[/bold]", mark, f"[dim]{detail}[/dim]")
+
+    console.print()
+    console.print(Panel(
+        grid,
+        title="[bold green]VALKYRIE IS RUNNING[/bold green]",
+        box=_box.DOUBLE,
+        border_style="green",
+        expand=False,
+        padding=(1, 3),
+    ))
+
+
+# ---------------------------------------------------------------------------
+# Full-stack profile ("merge all of them into one app")
+# ---------------------------------------------------------------------------
+
+def _apply_all_profile(args) -> None:
+    """Expand ``--all`` into the concrete set of always-safe subsystems.
+
+    ``--all`` is the "one app, everything on" switch: on top of the core that is
+    already on by default (DNS sinkhole, firewall, intelligence + application
+    trust, EDR, DoH detector, self-healing) it turns on the two high-value
+    subsystems that are otherwise opt-in — the **web dashboard** and **endpoint
+    telemetry** (process + network collectors). It deliberately does NOT enable
+    the invasive/irreversible extras (TLS interception + CA install, MAC
+    randomization, Windows-telemetry killing, forced no-leak DNS): a production
+    security tool must never perform those silently, so they stay explicit flags
+    the operator can add on top.
+
+    Only ever *enables* subsystems — it never overrides an explicit ``--no-*``
+    the user also passed, so ``--all --no-firewall`` still skips the firewall.
+    Idempotent and side-effect-free beyond mutating ``args``, so it is safe to
+    unit-test directly.
+    """
+    if not getattr(args, "all", False):
+        return
+    args.web = True
+    if not getattr(args, "no_edr", False):
+        # Endpoint telemetry only means anything with the EDR layer present.
+        args.endpoint = True
+
+
+# ---------------------------------------------------------------------------
+# Non-fatal subsystem bringup
+# ---------------------------------------------------------------------------
+
+def _bringup_warn(console, component: str, exc: BaseException) -> None:
+    """A subsystem failed to start. Log it everywhere useful and CONTINUE.
+
+    A single optional subsystem (the DNS sinkhole, the IP firewall, the local
+    resolver) must never abort the whole engine — and with it the loopback
+    control API the desktop app relies on to see that protection is up. When the
+    engine ran under the Service Control Manager, an unhandled exception here
+    used to kill the engine thread while the service still showed RUNNING, so the
+    UI could never connect and START looked like it failed. Degrade instead: the
+    remaining subsystems (behavioural, intelligence, EDR, control API) keep
+    running, and the reason is written to Valkyrie's log for the Logs page.
+    """
+    msg = f"{component} failed to start: {exc!r}"
+    try:
+        console.print(f"[yellow]⚠ {msg} — continuing without it.[/yellow]")
+    except Exception:
+        pass
+    try:
+        from . import winlog
+        winlog.warning(f"engine bringup: {msg}", event_id=2001)
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="valkyrie",
+        description="Local privacy gateway — DNS sinkhole + behavioral heuristics",
+    )
+    parser.add_argument("--update",    action="store_true",  help="Force blocklist update then exit")
+    parser.add_argument("--no-dns",    action="store_true",  help="Skip DNS interceptor")
+    parser.add_argument("--no-ui",     action="store_true",  help="Headless mode")
+    parser.add_argument("--port",      type=int, default=DNS_LISTEN_PORT, help="DNS listen port")
+    parser.add_argument("--host",      type=str, default=DNS_LISTEN_HOST, help="DNS listen host")
+    parser.add_argument("--build-baseline", action="store_true", help="Rebuild process baselines now")
+    parser.add_argument("--no-firewall",  action="store_true",  help="Skip kernel IP firewall")
+    parser.add_argument("--no-unbound",   action="store_true",  help="Skip local Unbound resolver")
+    parser.add_argument("--setup-wireguard", action="store_true",
+                        help="Generate WireGuard configs and print setup instructions, then exit")
+    parser.add_argument("--server-ip", type=str, default="YOUR_SERVER_IP",
+                        help="Public IP for --setup-wireguard (e.g. 203.0.113.1)")
+    parser.add_argument("--wg-iface", type=str, default="eth0",
+                        help="Server network interface for WireGuard NAT (default: eth0)")
+    parser.add_argument("--test-dns", metavar="DOMAIN", nargs="?", const="google.com",
+                        help="Self-test the DNS interceptor and exit (default domain: google.com)")
+    parser.add_argument("--all", "--full", dest="all", action="store_true",
+                        help="One app, everything on: the full protection stack "
+                             "(DNS + firewall + intelligence + app-trust + EDR + "
+                             "endpoint telemetry + web dashboard). This is what a "
+                             "bare double-click of Valkyrie.exe runs. Invasive "
+                             "extras (--tls, --mac-rand, --kill-telemetry) stay "
+                             "opt-in and can be added on top.")
+    parser.add_argument("--web",      action="store_true",  help="Start web dashboard")
+    parser.add_argument("--web-port", type=int, default=WEB_PORT, help=f"Web dashboard port (default: {WEB_PORT})")
+    parser.add_argument("--web-host", type=str, default=WEB_HOST, help=f"Web dashboard host (default: {WEB_HOST})")
+    parser.add_argument("--service-status", action="store_true", help="Print Windows service status and exit")
+    parser.add_argument("--tls",      action="store_true",  help="Enable TLS inspection (mitmproxy)")
+    parser.add_argument("--no-tls",   action="store_true",  help="Explicitly disable TLS inspection (default)")
+    parser.add_argument("--kill-telemetry",    action="store_true", help="Scan, confirm, then disable Windows telemetry")
+    parser.add_argument("--restore-telemetry", action="store_true", help="Restore telemetry settings from backup")
+    parser.add_argument("--strict", action="store_true",
+                         help="Enable strict mode: apply blocklist on top of scanner decisions")
+    parser.add_argument("--mac-rand",    action="store_true", help="Enable auto MAC randomisation on reconnect")
+    parser.add_argument("--mac-restore", action="store_true", help="Restore original MACs from backup and exit")
+    parser.add_argument("--mac-status",  action="store_true", help="Print current vs original MACs and exit")
+    parser.add_argument("--setup-multihop", action="store_true",
+                        help="Generate multi-hop WireGuard configs and exit")
+    parser.add_argument("--hop1", type=str, default="", help="Hop-1 server IP for --setup-multihop")
+    parser.add_argument("--hop2", type=str, default="", help="Hop-2 server IP for --setup-multihop")
+    parser.add_argument("--multihop-status", action="store_true", help="Print multi-hop VPN config status and exit")
+    parser.add_argument("--zero-log",        action="store_true",  help="RAM-only mode — no disk writes")
+    parser.add_argument("--zero-log-import", type=int, default=0, metavar="HOURS",
+                        help="Import last N hours from disk DB into RAM at startup")
+    parser.add_argument("--debug", action="store_true",
+                        help="Verbose DNS forwarding logs — prints every query, upstream tried, and result")
+    parser.add_argument("--intelligence-status", action="store_true",
+                        help="Print learning status and learned-intelligence stats, then exit")
+    parser.add_argument("--reset-learning", action="store_true",
+                        help="Wipe the learned baseline and restart the learning period, then exit")
+    parser.add_argument("--export-intelligence", action="store_true",
+                        help="Export learned intelligence to data/intelligence_export.json, then exit")
+    parser.add_argument("--no-intelligence", action="store_true",
+                        help="Disable the self-learning intelligence layer")
+    parser.add_argument("--no-edr", action="store_true",
+                        help="Disable the EDR layer (incidents, hunting, response)")
+    parser.add_argument("--edr-plugin-dir", type=str, default="",
+                        help="Directory to load third-party EDR plugins from "
+                             "(detection/responder/enrichment). Opt-in; trusted code only")
+    parser.add_argument("--endpoint", action="store_true",
+                        help="Enable endpoint process telemetry: observe process "
+                             "starts and feed behavioral detections (LOLBins, "
+                             "Office-spawns-shell, temp-dir execution) into the EDR layer")
+    parser.add_argument("--incidents", action="store_true",
+                        help="Print current EDR incidents and exit")
+    parser.add_argument("--hunt", type=str, default="", metavar="HUNT",
+                        help="Run a saved threat hunt by id and exit "
+                             "(use --hunt list to see available hunts)")
+    parser.add_argument("--download-lists", action="store_true",
+                        help="Opt in to downloading external blocklist/IP feeds "
+                             "(default: built-in seed list + learned intelligence, no downloads)")
+    parser.add_argument("--no-dns-leak", action="store_true",
+                        help="Fail-closed DNS: only ever use the local resolver upstream; "
+                             "never fall back to public resolvers (auto-enabled when Unbound is active)")
+    parser.add_argument("--fleet-server", action="store_true",
+                        help="Run the fleet control-plane server (blocking) and exit — "
+                             "lets one operator monitor many Valkyrie devices")
+    parser.add_argument("--fleet-agent", type=str, default="", metavar="URL",
+                        help="Report this device's status to a fleet control plane at URL "
+                             "(metadata only — never domains). Requires --fleet-enroll-token on first run")
+    parser.add_argument("--fleet-enroll-token", type=str, default="",
+                        help="Enrollment secret for --fleet-server (to accept devices) "
+                             "or --fleet-agent (to join). Falls back to $VALKYRIE_FLEET_ENROLL_TOKEN")
+    parser.add_argument("--fleet-insecure-http", action="store_true",
+                        help="Allow --fleet-server to bind a non-loopback host over plain "
+                             "HTTP (only if TLS is terminated by a reverse proxy in front)")
+    args = parser.parse_args()
+
+    # Frozen exe double-clicked with no arguments: run the complete stack so the
+    # single Valkyrie.exe "just works" as one app — DNS + firewall + intelligence
+    # + app-trust + EDR + endpoint telemetry + dashboard, browser auto-opens. The
+    # run_valkyrie.py entry point already injects --all in this case; this is a
+    # defensive belt-and-suspenders so the behaviour holds however the frozen app
+    # is launched. Running from source, or with any explicit flag, is unchanged.
+    # (len(sys.argv)==1 means "no args beyond the program name".)
+    if getattr(sys, "frozen", False) and len(sys.argv) == 1:
+        args.all = True
+
+    # Expand the --all profile into concrete subsystem flags (web + endpoint),
+    # honouring any --no-* the user also passed.
+    _apply_all_profile(args)
+
+    console = Console()
+
+    # Surface any active config-file/environment overrides up front, so an
+    # operator can see at a glance that a non-default setting is in effect
+    # (and where it came from). No output at all on a stock deployment.
+    from . import config as _config
+    for _ov in getattr(_config, "CONFIG_OVERRIDES", []):
+        console.print(
+            f"[cyan]config:[/cyan] {_ov.key} = {_ov.value!r} "
+            f"[dim](from {_ov.source})[/dim]"
+        )
+
+    # ------------------------------------------------------------------
+    # Early-exit: WireGuard config generator
+    # ------------------------------------------------------------------
+    if args.setup_wireguard:
+        wg = WireGuardConfig(console=console)
+        wg.generate(server_ip=args.server_ip, iface=args.wg_iface)
+        return
+
+    # ------------------------------------------------------------------
+    # Early-exit: fleet control-plane server (blocking)
+    # ------------------------------------------------------------------
+    if args.fleet_server:
+        from .fleet.server import run_fleet_server
+        from .config import FLEET_SERVER_PORT
+        console.print(
+            f"[bold cyan]Valkyrie Fleet Control Plane[/bold cyan] — "
+            f"http://localhost:{FLEET_SERVER_PORT}"
+        )
+        console.print("[dim]  Devices report status metadata only (never domains). "
+                      "Ctrl-C to stop.[/dim]")
+        import os as _os
+        try:
+            run_fleet_server(
+                host=args.web_host, port=FLEET_SERVER_PORT,
+                enroll_token=args.fleet_enroll_token,
+                policy_public_key_hex=_os.environ.get("VALKYRIE_FLEET_POLICY_PUBKEY", ""),
+                admin_token=_os.environ.get("VALKYRIE_FLEET_ADMIN_TOKEN", ""),
+                allow_insecure_http=args.fleet_insecure_http,
+            )
+        except SystemExit as exc:
+            console.print(f"[red]{exc}[/red]")
+        return
+
+    # ------------------------------------------------------------------
+    # Early-exit: intelligence status / reset / export
+    # ------------------------------------------------------------------
+    if args.intelligence_status or args.reset_learning or args.export_intelligence:
+        from .intelligence import Intelligence
+        store = Store()
+        store.start()
+        intel = Intelligence(store)
+        intel.start()
+        try:
+            if args.reset_learning:
+                confirm = console.input(
+                    "[bold yellow]This wipes the learned baseline and restarts "
+                    "the 7-day learning period. Proceed? [y/N]: [/bold yellow]"
+                ).strip().lower()
+                if confirm == "y":
+                    intel.reset_learning()
+                    console.print("[green]✓[/green] Learning reset — baseline wiped, learning restarts now.")
+                else:
+                    console.print("Cancelled.")
+            elif args.export_intelligence:
+                import json as _json
+                data = intel.export()
+                out = DATA_DIR / "intelligence_export.json"
+                out.write_text(_json.dumps(data, indent=2), encoding="utf-8")
+                console.print(f"[green]✓[/green] Intelligence exported → [cyan]{out}[/cyan]")
+                console.print(f"  Threats learned : {len(data['threats']):,}")
+                console.print(f"  Safe patterns   : {len(data['safe']):,}")
+            else:
+                st = intel.status()
+                mode = (f"LEARNING (day {st['learning_day']} of {st['learning_days_total']})"
+                        if st["learning"] else "ACTIVE")
+                console.print(f"[bold]Intelligence mode  :[/bold] {mode}")
+                console.print(f"  Threats learned  : {st['threats_learned']:,}")
+                console.print(f"  Safe patterns    : {st['safe_patterns']:,}")
+                console.print(f"  Processes profiled: {st['baseline_processes']:,}")
+                console.print(f"  Baseline pairs   : {st['baseline_pairs']:,}")
+                at = st.get("app_trust") or {}
+                tiers = at.get("tiers") or {}
+                console.print(
+                    f"  App trust        : {at.get('tracked', 0):,} apps "
+                    f"(untrusted {tiers.get('untrusted', 0)}, "
+                    f"observing {tiers.get('observing', 0)}, "
+                    f"trusted {tiers.get('trusted', 0)})"
+                )
+                for c in at.get("top_concern", [])[:3]:
+                    console.print(
+                        f"      ⚠ {c['app']} — {c['tier']} (trust {c['trust']}, "
+                        f"flagged {c['flagged']}, blocked {c['blocked']})"
+                    )
+                if st["last_anomaly"]:
+                    la = st["last_anomaly"]
+                    console.print(f"  Last anomaly     : {la['domain']} ({la['decision']}, {la['score']})")
+                    console.print(f"                     {la['explanation']}")
+        finally:
+            intel.stop()
+            store.stop()
+        return
+
+    # ------------------------------------------------------------------
+    # Early-exit: EDR incidents / threat hunt (read-only, then exit)
+    # ------------------------------------------------------------------
+    if args.incidents or args.hunt:
+        from .edr import EdrEngine
+        store = Store()
+        store.start()
+        engine = EdrEngine(store)
+        engine.start()
+        try:
+            if args.hunt:
+                if args.hunt == "list":
+                    console.print("[bold]Available threat hunts:[/bold]")
+                    for h in engine.saved_hunts():
+                        console.print(f"  [cyan]{h['id']:20s}[/cyan] {h['description']}")
+                else:
+                    res = engine.run_saved_hunt(args.hunt, limit=50)
+                    if res.get("error"):
+                        console.print(f"[red]{res['error']}[/red] "
+                                      f"(try --hunt list)")
+                    else:
+                        console.print(f"[bold]Hunt '{args.hunt}':[/bold] "
+                                      f"{res['count']} result(s)")
+                        for row in res.get("rows", [])[:50]:
+                            console.print(f"  {row}")
+            else:  # --incidents
+                incs = engine.list_incidents(limit=100)
+                if not incs:
+                    console.print("[dim]No incidents recorded yet.[/dim]")
+                else:
+                    console.print(f"[bold]{len(incs)} incident(s):[/bold]")
+                    for i in incs:
+                        col = {"critical": "red", "high": "red", "medium": "yellow",
+                               "low": "green"}.get(i["severity"], "white")
+                        console.print(
+                            f"  [{col}]{i['severity']:8s}[/{col}] "
+                            f"[{i['status']:13s}] {i['title']}  "
+                            f"[dim]({i['detection_count']} detections)[/dim]")
+        finally:
+            engine.stop()
+            store.stop()
+        return
+
+    # ------------------------------------------------------------------
+    # Early-exit: service status
+    # ------------------------------------------------------------------
+    if args.service_status:
+        from .service_manager import get_service_status, is_running_as_service
+        console.print(f"Service status : [bold]{get_service_status()}[/bold]")
+        console.print(f"This process   : [bold]{'service' if is_running_as_service() else 'terminal'}[/bold]")
+        return
+
+    # ------------------------------------------------------------------
+    # Early-exit: telemetry killer
+    # ------------------------------------------------------------------
+    if args.kill_telemetry:
+        from .telemetry_killer import TelemetryKiller
+        tk = TelemetryKiller()
+        findings = tk.scan()
+        if not findings:
+            console.print("[yellow]Could not scan — admin rights required.[/yellow]")
+            return
+        console.print("[bold]Telemetry scan:[/bold]")
+        for name, info in findings.items():
+            state_str = "[red]ACTIVE[/red]" if info.get("active") else "[green]already disabled[/green]"
+            console.print(f"  {name:30s} {state_str}")
+        console.print("\n[bold yellow]This will modify the Windows registry and disable telemetry services.[/bold yellow]")
+        confirm = console.input("Proceed? [y/N]: ").strip().lower()
+        if confirm != "y":
+            console.print("Cancelled.")
+            return
+        results = tk.kill()
+        for name, ok in results.items():
+            console.print(f"  {name:30s} {'[green]OK[/green]' if ok else '[red]FAILED[/red]'}")
+        return
+
+    if args.restore_telemetry:
+        from .telemetry_killer import TelemetryKiller
+        tk = TelemetryKiller()
+        results = tk.restore()
+        for name, ok in results.items():
+            console.print(f"  {name:30s} {'[green]restored[/green]' if ok else '[red]FAILED[/red]'}")
+        return
+
+    # ------------------------------------------------------------------
+    # Early-exit: MAC status / restore
+    # ------------------------------------------------------------------
+    if args.mac_status or args.mac_restore:
+        from .mac_randomizer import MacRandomizer
+        mac = MacRandomizer()
+        if args.mac_restore:
+            result = mac.restore()
+            console.print(f"[green]Restored:[/green] {result or '(nothing to restore)'}")
+            return
+        status = mac.status()
+        for iface, info in status.items():
+            changed = " [yellow](randomised)[/yellow]" if info["changed"] else ""
+            console.print(f"  {iface:20s}  current={info['current'] or '?'}  "
+                          f"original={info['original'] or '?'}{changed}")
+        return
+
+    # ------------------------------------------------------------------
+    # Early-exit: multi-hop setup
+    # ------------------------------------------------------------------
+    if args.setup_multihop:
+        from .multihop import MultiHopVPN
+        mh   = MultiHopVPN()
+        hop1 = args.hop1 or "HOP1_IP"
+        hop2 = args.hop2 or "HOP2_IP"
+        cfg  = mh.generate_config(hop1_ip=hop1, hop2_ip=hop2)
+        console.print(f"[green]✓[/green] Configs written:")
+        console.print(f"  {cfg['hop1_path']}")
+        console.print(f"  {cfg['hop2_path']}")
+        console.print(f"\n[dim]{mh.instructions()}[/dim]")
+        return
+
+    if args.multihop_status:
+        from .multihop import MultiHopVPN
+        st = MultiHopVPN().status()
+        for k, v in st.items():
+            console.print(f"  {k:25s} {v}")
+        return
+
+    def _tick(label: str, t0: float) -> None:
+        """Print a timed per-component startup line — only in --debug mode.
+
+        In normal mode startup output is just the final status box, so these
+        progress lines (and the sub-component chatter routed through
+        `_verbose` below) are suppressed to keep the console clean.
+        """
+        if not args.debug:
+            return
+        elapsed = time.monotonic() - t0
+        console.print(f"[green]✓[/green] {label} [dim]({elapsed:.2f}s)[/dim]")
+
+    # Sub-components accept a Rich console for progress output; give them one
+    # only in debug mode so normal startup stays quiet (Improvement 6).
+    _verbose = console if args.debug else None
+
+    # ------------------------------------------------------------------
+    # 0. Zero-log mode (must run before Store so we pass RAM URI)
+    # ------------------------------------------------------------------
+    zero_log = None
+    if args.zero_log:
+        from .zero_log import ZeroLogMode
+        zero_log = ZeroLogMode()
+        zero_log.enable()
+        console.print("[bold yellow]WARNING: Zero log mode: no data written to disk[/bold yellow]")
+        console.print("[dim]Session data exists in RAM only. Power off to wipe all traces.[/dim]")
+        if args.debug:
+            # --debug prints every resolved domain to stdout, which is a
+            # persistent trace (terminal scrollback, redirected logs) that
+            # defeats the point of zero-log. Suppress the per-query domain
+            # printing while zero-log is active; other startup diagnostics are
+            # unaffected. See docs/TLS_ZEROLOG_AUDIT_REPORT.md.
+            console.print("[dim]  Zero-log: per-domain --debug output suppressed "
+                          "(would leave a domain trace on the terminal).[/dim]")
+
+    # ------------------------------------------------------------------
+    # 1. Store
+    # ------------------------------------------------------------------
+    _t = time.monotonic()
+    if zero_log is not None:
+        store = zero_log.make_ram_store()
+        zero_log._store = store
+    else:
+        store = Store()
+    store.start()
+    if zero_log and args.zero_log_import > 0:
+        imported = zero_log.import_from_disk(store, args.zero_log_import)
+        console.print(f"[dim]  Imported {imported:,} events from last {args.zero_log_import}h[/dim]")
+    _tick("SQLite store ready", _t)
+
+    # ------------------------------------------------------------------
+    # 2. Blocklist
+    # ------------------------------------------------------------------
+    _t = time.monotonic()
+    blocklist = BlocklistManager()
+    # --update / --download-lists force a download; otherwise the built-in
+    # seed blocklist (+ any previously downloaded cache) loads offline.
+    _dl = True if (args.update or args.download_lists) else None
+    count = blocklist.load(console=_verbose, allow_download=_dl)
+    _tick(f"Blocklist loaded ({count:,} domains)", _t)
+    if args.update:
+        console.print(f"[green]Update complete.[/green] {count:,} domains.")
+        store.stop()
+        return
+
+    # ------------------------------------------------------------------
+    # 3. Firewall (IP-level blocking — optional, non-fatal)
+    # ------------------------------------------------------------------
+    _t = time.monotonic()
+    firewall = FirewallManager(console=_verbose)
+    if not args.no_firewall:
+        try:
+            firewall.start(console=_verbose,
+                           allow_download=True if args.download_lists else None)
+            _tick("Firewall ready", _t)
+        except Exception as exc:  # noqa: BLE001 - never abort engine startup
+            _bringup_warn(console, "firewall", exc)
+    elif args.debug:
+        console.print("[yellow]Firewall disabled (--no-firewall)[/yellow]")
+
+    # ------------------------------------------------------------------
+    # 4. Unbound local resolver (optional — degrades to external DNS)
+    # ------------------------------------------------------------------
+    unbound: UnboundManager | None = None
+    unbound_ok = False
+    dns_upstream_host = "8.8.8.8"
+    dns_upstream_port = 53
+    if not args.no_unbound:
+        _t = time.monotonic()
+        unbound = UnboundManager(console=_verbose)
+        try:
+            unbound_started = unbound.start()
+        except Exception as exc:  # noqa: BLE001 - resolver is optional, never fatal
+            _bringup_warn(console, "unbound resolver", exc)
+            unbound_started = False
+        if unbound_started:
+            unbound_ok = True
+            dns_upstream_host, dns_upstream_port = unbound.upstream_addr()
+            _tick("Unbound resolver ready", _t)
+        else:
+            _tick("Unbound skipped (not available)", _t)
+    elif args.debug:
+        console.print("[yellow]Unbound disabled (--no-unbound)[/yellow]")
+
+    # No-leak DNS policy: fail-closed (local upstream only, no public-resolver
+    # fallback) whenever Unbound is the upstream, or when forced via
+    # --no-dns-leak / config.DNS_LOCAL_ONLY. Without a local resolver and
+    # without the flag, external fallback stays on so DNS still resolves.
+    from .config import DNS_LOCAL_ONLY
+    force_local_only = args.no_dns_leak or DNS_LOCAL_ONLY
+    allow_external_fallback = not (unbound_ok or force_local_only)
+    if not allow_external_fallback:
+        if unbound_ok:
+            console.print("[green]✓[/green] No-leak DNS: local resolver only, "
+                          "no public-DNS fallback [dim](Unbound active)[/dim]")
+        else:
+            # Forced fail-closed with no local resolver present: queries will
+            # SERVFAIL rather than leak — the safe choice when the user asked.
+            console.print("[yellow]No-leak DNS forced (--no-dns-leak) but no local "
+                          "resolver is active — queries will SERVFAIL until Unbound "
+                          "is available (no external fallback).[/yellow]")
+
+    # ------------------------------------------------------------------
+    # 5. Rules
+    # ------------------------------------------------------------------
+    _t = time.monotonic()
+    rules = RulesLoader()
+    rules.start()
+    _tick("User rules loaded", _t)
+
+    # ------------------------------------------------------------------
+    # 6. Process watcher
+    # ------------------------------------------------------------------
+    _t = time.monotonic()
+    proc_watcher = ProcessWatcher()
+    proc_watcher.start()
+    _tick("Process watcher started", _t)
+
+    # ------------------------------------------------------------------
+    # 7. Behavioral engine
+    # ------------------------------------------------------------------
+    _t = time.monotonic()
+    behavioral = BehavioralEngine()
+    _tick("Behavioral heuristics ready", _t)
+
+    # ------------------------------------------------------------------
+    # 7b. Site scanner
+    # ------------------------------------------------------------------
+    _t = time.monotonic()
+    from .site_scanner import SiteScanner
+    scanner = SiteScanner(store=store)
+    _tick("Site scanner ready", _t)
+    if args.strict:
+        console.print("[yellow]  Strict mode: blocklist applied on top of scanner[/yellow]")
+
+    # ------------------------------------------------------------------
+    # 7b-2. Intelligence layer (self-learning threat detection)
+    # ------------------------------------------------------------------
+    intelligence = None
+    if INTELLIGENCE_MODE and not args.no_intelligence:
+        _t = time.monotonic()
+        from .intelligence import Intelligence
+        intelligence = Intelligence(store, behavioral=behavioral)
+        intelligence.start()
+        _st = intelligence.status()
+        if _st["learning"]:
+            _tick(f"Intelligence learning (day {_st['learning_day']} of "
+                  f"{_st['learning_days_total']})", _t)
+        else:
+            _tick(f"Intelligence active ({_st['threats_learned']:,} threats learned)", _t)
+    elif args.debug:
+        console.print("[yellow]Intelligence layer disabled[/yellow]")
+
+    # ------------------------------------------------------------------
+    # 7c. MAC randomizer (optional)
+    # ------------------------------------------------------------------
+    mac_randomizer = None
+    if args.mac_rand:
+        _t = time.monotonic()
+        from .mac_randomizer import MacRandomizer
+        mac_randomizer = MacRandomizer(store=store)
+        new_mac = mac_randomizer.randomize()
+        if new_mac:
+            console.print(f"[green]✓[/green] MAC randomised: [cyan]{new_mac}[/cyan]")
+        elif mac_randomizer.last_error:
+            console.print(f"[red]✗ MAC randomisation failed:[/red] {mac_randomizer.last_error}")
+        mac_randomizer.auto_randomize_on_connect()
+        _tick("MAC randomizer: active (auto-randomise on reconnect)", _t)
+    elif args.debug:
+        console.print("[dim]MAC randomizer: disabled (use --mac-rand to enable)[/dim]")
+
+    # ------------------------------------------------------------------
+    # 7d. Multi-hop VPN (status only — configs generated via --setup-multihop)
+    # ------------------------------------------------------------------
+    _t = time.monotonic()
+    from .multihop import MultiHopVPN
+    _mh_status = MultiHopVPN().status()
+    if _mh_status["hop1_conf_exists"] and _mh_status["hop2_conf_exists"]:
+        _tick("Multi-hop VPN configs ready", _t)
+    elif args.debug:
+        console.print("[dim]Multi-hop VPN: no configs (run --setup-multihop --hop1 IP --hop2 IP)[/dim]")
+
+    # ------------------------------------------------------------------
+    # 8. Dashboard
+    # ------------------------------------------------------------------
+    dashboard: Dashboard | None = None
+    if not args.no_ui:
+        dashboard = Dashboard(store=store, console=console, firewall=firewall)
+
+    def doh_alert_cb(proc_name: str, ip: str, pid: int) -> None:
+        msg = f"[bold red]  DoH bypass:[/bold red] {proc_name} (pid {pid}) -> {ip}:443"
+        if dashboard:
+            dashboard.push_doh_alert(proc_name, ip, pid)
+        else:
+            console.print(msg)
+
+    # ------------------------------------------------------------------
+    # 9. DoH detector
+    # ------------------------------------------------------------------
+    _t = time.monotonic()
+    doh = DoHDetector(store=store, on_alert=doh_alert_cb)
+    doh.start()
+    _tick("DoH detector started", _t)
+
+    # ------------------------------------------------------------------
+    # 10. DNS interceptor
+    # ------------------------------------------------------------------
+    _t = time.monotonic()
+    dns_server: DNSInterceptor | None = None
+    if not args.no_dns:
+        _add_windows_firewall_rule(args.port, _verbose)
+        if _test_upstream():
+            if args.debug:
+                console.print("[green]✓ Upstream DNS reachable[/green]")
+        else:
+            console.print("[red]WARNING: Cannot reach upstream DNS servers. "
+                          "Check firewall / network.[/red]")
+        dns_server = DNSInterceptor(
+            store           = store,
+            blocklist       = blocklist,
+            behavioral      = behavioral,
+            rules           = rules,
+            process_watcher = proc_watcher,
+            scanner         = scanner,
+            intelligence    = intelligence,
+            firewall        = (firewall if not args.no_firewall else None),
+            strict          = args.strict,
+            host            = args.host,
+            port            = args.port,
+            upstream_host   = dns_upstream_host,
+            upstream_port   = dns_upstream_port,
+            allow_external_fallback = allow_external_fallback,
+            # Zero-log forces per-domain stdout off: the interceptor's debug
+            # prints include every queried domain, which would persist in
+            # terminal scrollback and defeat RAM-only operation.
+            debug           = args.debug and not (zero_log is not None and zero_log.is_active()),
+        )
+        try:
+            dns_server.start()
+            _tick(f"DNS sinkhole on 0.0.0.0:{args.port} -> {dns_upstream_host}:{dns_upstream_port}", _t)
+            if platform.system() == "Linux":
+                console.print(
+                    f"[dim]  Redirect OS DNS:[/dim]\n"
+                    f"  [cyan]sudo iptables -t nat -A OUTPUT -p udp --dport 53 "
+                    f"-j REDIRECT --to-port {args.port}[/cyan]"
+                )
+        except OSError as exc:
+            # ANY bind failure — port already in use (WinError 10048), access
+            # denied (10013), or PermissionError — must not abort the engine.
+            # Without this, a busy DNS port crashed the whole service before the
+            # control API came up, so the desktop app timed out on START. Degrade
+            # to "no sinkhole"; the firewall/behavioural/intelligence layers and
+            # the control API keep running.
+            console.print(f"[red]✗ DNS interceptor could not bind port {args.port} "
+                          f"({exc}); continuing without the DNS sinkhole.[/red]")
+            _bringup_warn(console, "dns_interceptor", exc)
+            dns_server = None
+    elif args.debug:
+        console.print("[yellow]DNS interceptor disabled (--no-dns)[/yellow]")
+
+    # ------------------------------------------------------------------
+    # 8a. Self-test mode
+    # ------------------------------------------------------------------
+    if args.test_dns:
+        if dns_server is None:
+            console.print("[red]DNS interceptor failed to start — cannot run self-test.[/red]")
+            store.stop()
+            return
+        time.sleep(0.2)   # let the serve loop come up
+        domain = args.test_dns
+        console.print(f"\n[bold]DNS self-test →[/bold] querying [cyan]{domain}[/cyan] …")
+        result = dns_server.self_test(domain)
+        if result["decision"] == "PASS":
+            ip     = result.get("ip", "?")
+            rcode  = result.get("rcode", "?")
+            blocked = ip in ("0.0.0.0", "::", None) or rcode == "NXDOMAIN"
+            verdict = "[bold red]BLOCKED[/bold red]" if blocked else "[bold green]ALLOWED[/bold green]"
+            console.print(f"  Result : {verdict}")
+            console.print(f"  IP     : {ip}")
+            console.print(f"  Rcode  : {rcode}")
+            console.print(f"  Answers: {result.get('answers', 0)}")
+        else:
+            console.print(f"  [bold red]FAIL[/bold red] — {result.get('error', 'unknown error')}")
+        dns_server.stop()
+        store.stop()
+        return
+
+    # ------------------------------------------------------------------
+    # 9. Baseline builder (background)
+    # ------------------------------------------------------------------
+    def _baseline_loop() -> None:
+        while True:
+            time.sleep(3600)    # check every hour
+            if store.should_build_baseline():
+                store.build_baselines()
+
+    if args.build_baseline:
+        if store.should_build_baseline():
+            store.build_baselines()
+            console.print("[green]✓[/green] Baselines rebuilt.")
+        else:
+            console.print("[yellow]Not enough data yet — need 24h of events.[/yellow]")
+    else:
+        threading.Thread(target=_baseline_loop, daemon=True, name="baseline").start()
+
+    # ------------------------------------------------------------------
+    # 9c. EDR layer — detection → incident → response on top of the sensors.
+    #     Subscribes to the live event stream and correlates detections into
+    #     incidents. Stays entirely local (state lives in the same DB).
+    # ------------------------------------------------------------------
+    edr_engine = None
+    process_collector = None
+    network_collector = None
+    from .config import EDR_MODE, EDR_CORRELATION_WINDOW, EDR_PLUGIN_DIR
+    if EDR_MODE and not args.no_edr:
+        _t = time.monotonic()
+        from .edr import EdrEngine
+        plugin_dir = args.edr_plugin_dir or (str(EDR_PLUGIN_DIR) if EDR_PLUGIN_DIR.exists() else "")
+        edr_engine = EdrEngine(
+            store,
+            intelligence = intelligence,
+            firewall     = firewall,
+            rules        = rules,
+            blocklist    = blocklist,
+            plugin_dir   = plugin_dir,
+            correlation_window_seconds = EDR_CORRELATION_WINDOW,
+        )
+        edr_engine.start()
+        _pi = edr_engine.plugins()
+        _tick(f"EDR active ({len(_pi['plugins'])} plugins, "
+              f"{len(_pi['actions'])} response actions)", _t)
+
+        # Endpoint process telemetry (opt-in via --endpoint): observe process
+        # starts and feed behavioral detections into the same correlation engine.
+        if args.endpoint:
+            _tp = time.monotonic()
+            from .process_telemetry import ProcessCollector
+            process_collector = ProcessCollector(
+                emit=lambda ev: edr_engine.ingest_telemetry(ev))
+            if process_collector.available():
+                process_collector.start()
+                _tick("Endpoint telemetry active (process collector)", _tp)
+            else:
+                process_collector = None
+                console.print("[yellow]Endpoint telemetry unavailable "
+                              "(psutil not installed)[/yellow]")
+
+            # Network connection telemetry: flag outbound connections to
+            # threat-intel IPs — the hard-coded-IP C2 case DNS never sees (and
+            # that the Windows in-process firewall does not block). Reuses the
+            # firewall's is_blocked_ip reputation set.
+            _tn = time.monotonic()
+            from .network_telemetry import NetworkCollector
+            network_collector = NetworkCollector(
+                emit=lambda ev: edr_engine.ingest_telemetry(ev),
+                ip_reputation=(firewall.is_blocked_ip if firewall is not None
+                               else None))
+            if network_collector.available():
+                network_collector.start()
+                _tick("Endpoint telemetry active (network collector)", _tn)
+            else:
+                network_collector = None
+    elif args.debug:
+        console.print("[yellow]EDR layer disabled (--no-edr)[/yellow]")
+
+    # ------------------------------------------------------------------
+    # 10. Web dashboard (optional)
+    # ------------------------------------------------------------------
+    web_thread = None
+    web_state = None
+    if args.web:
+        from .web.server import run_server
+        from .context import AppContext
+        # __main__ is the composition root: build the context, wire services in,
+        # and inject it into the web server (create_app/run_server), rather than
+        # mutating a module-global singleton.
+        web_state = AppContext(
+            store          = store,
+            firewall       = firewall,
+            blocklist      = blocklist,
+            start_time     = time.time(),
+            mac_randomizer = mac_randomizer,
+            zero_log       = zero_log,
+            dns_port       = args.port,
+            web_port       = args.web_port,
+            intelligence   = intelligence,
+            edr            = edr_engine,
+            process_collector = process_collector,
+            network_collector = network_collector,
+        )
+        if args.web_host not in ("127.0.0.1", "::1", "localhost"):
+            console.print(
+                f"[yellow]⚠ Web dashboard bound to {args.web_host} (off-loopback).[/yellow]\n"
+                f"  Live DNS/browsing history is reachable from the network. "
+                f"Off-loopback API and WebSocket calls now require the control "
+                f"token in [cyan]data/control_token.txt[/cyan] "
+                f"(header X-Valkyrie-Token or ?token=…)."
+            )
+        web_thread = threading.Thread(
+            target=run_server,
+            kwargs={"host": args.web_host, "port": args.web_port, "ctx": web_state},
+            daemon=True,
+            name="web-dashboard",
+        )
+        web_thread.start()
+        if args.debug:
+            console.print(
+                f"[green]✓[/green] Web dashboard  "
+                f"[cyan]http://localhost:{args.web_port}[/cyan]"
+            )
+
+    # ------------------------------------------------------------------
+    # 10b. Self-healing watchdog — checks components every 30s, attempts
+    #      recovery on failure, isolates faults so nothing takes the
+    #      whole system down.
+    # ------------------------------------------------------------------
+    healer = None
+    if intelligence is not None:
+        from .intelligence import SelfHealing
+        healer = SelfHealing(store=store)
+
+        if dns_server is not None:
+            def _recover_dns() -> None:
+                try:
+                    dns_server.stop()
+                except Exception:
+                    pass
+                dns_server.start()
+            healer.register("dns_interceptor", dns_server.is_listening, _recover_dns)
+
+        healer.register("store_writer", store.is_writing)
+
+        if args.web:
+            def _check_web() -> bool:
+                import urllib.request
+                try:
+                    with urllib.request.urlopen(
+                        f"http://127.0.0.1:{args.web_port}/api/stats", timeout=3
+                    ) as resp:
+                        return resp.status == 200
+                except Exception:
+                    return False
+            healer.register("web_dashboard", _check_web)
+
+        if unbound_ok and unbound is not None:
+            def _check_unbound() -> bool:
+                import socket as _s
+                host, port = unbound.upstream_addr()
+                probe = (b"\x00\x01\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"
+                         b"\x07example\x03com\x00\x00\x01\x00\x01")
+                sock = _s.socket(_s.AF_INET, _s.SOCK_DGRAM)
+                try:
+                    sock.settimeout(2.0)
+                    sock.sendto(probe, (host, port))
+                    sock.recvfrom(512)
+                    return True
+                except OSError:
+                    return False
+                finally:
+                    sock.close()
+
+            def _recover_unbound() -> None:
+                unbound.start()
+
+            healer.register("unbound", _check_unbound, _recover_unbound)
+
+        healer.start()
+        if args.web:
+            web_state.self_heal = healer
+
+    # ------------------------------------------------------------------
+    # 10c. Fleet agent (optional) — report this device to a control plane.
+    #      Sends status METADATA only (counts + component health), never
+    #      domains; see valkyrie/fleet/protocol.py.
+    # ------------------------------------------------------------------
+    fleet_agent = None
+    if args.fleet_agent:
+        import os as _os
+        from .fleet.agent import FleetAgent
+
+        def _fleet_status() -> dict:
+            s = dict(store.stats())
+            s["components"] = {
+                "dns":          dns_server.is_listening() if dns_server is not None else False,
+                "firewall":     not args.no_firewall,
+                "intelligence": intelligence is not None,
+            }
+            return s
+
+        # Remote response: a verified fleet command runs through the local EDR
+        # responder (real apply, audited). Inert unless the fleet policy public
+        # key is pinned via $VALKYRIE_FLEET_POLICY_PUBKEY.
+        def _fleet_command_runner(action: str, target: str):
+            if edr_engine is None:
+                return ("skipped", "EDR not enabled on this device")
+            r = edr_engine.respond(action, target, dry_run=False, operator="fleet")
+            return (r.get("status", "failed"), r.get("result", ""))
+
+        fleet_agent = FleetAgent(
+            server_url      = args.fleet_agent,
+            status_provider = _fleet_status,
+            console         = console,
+            policy_public_key_hex = _os.environ.get("VALKYRIE_FLEET_POLICY_PUBKEY", ""),
+            command_runner  = _fleet_command_runner,
+        )
+        enroll_tok = args.fleet_enroll_token or _os.environ.get(
+            "VALKYRIE_FLEET_ENROLL_TOKEN", "")
+        if fleet_agent.is_enrolled() or fleet_agent.enroll(enroll_tok):
+            fleet_agent.start()
+            console.print(f"[green]✓[/green] Fleet agent reporting to {args.fleet_agent}")
+        else:
+            console.print("[yellow]Fleet agent not started (enrollment failed — "
+                          "check --fleet-enroll-token and server URL)[/yellow]")
+            fleet_agent = None
+
+    # ------------------------------------------------------------------
+    # 11. TLS inspection (optional — disabled by default)
+    # ------------------------------------------------------------------
+    tls_inspector = None
+    if args.tls and not args.no_tls:
+        from .tls_inspector import TLSInspector
+        tls_inspector = TLSInspector(store=store, blocklist=blocklist, behavioral=behavioral, rules=rules)
+        if tls_inspector.start():
+            ca_path = tls_inspector.setup_ca()
+            console.print(f"[green]✓[/green] TLS inspector on port {tls_inspector.port}")
+            console.print(f"[dim]  Configure your browser proxy: 127.0.0.1:{tls_inspector.port}[/dim]")
+            console.print(f"[dim]  CA certificate: {ca_path}[/dim]")
+        else:
+            console.print(
+                "[yellow]TLS inspection unavailable — install mitmproxy: "
+                "pip install mitmproxy[/yellow]"
+            )
+            tls_inspector = None
+
+    # ------------------------------------------------------------------
+    # 12. Startup status box (real values) + auto-open dashboard
+    # ------------------------------------------------------------------
+    status_rows: list[tuple[str, bool, str]] = []
+
+    if not args.no_dns:
+        if dns_server is not None:
+            status_rows.append(("DNS Sinkhole", True, f"port {args.port}"))
+        else:
+            status_rows.append(("DNS Sinkhole", False, f"could not bind port {args.port}"))
+    if not args.no_firewall:
+        status_rows.append(("Firewall", True, f"{firewall.count():,} IP ranges"))
+    status_rows.append(("Behavioral AI", True, "active"))
+    if edr_engine is not None:
+        _es = edr_engine.stats()
+        status_rows.append(("EDR", True,
+                            f"{_es['plugins']} plugins, {_es['incidents_open']} open incidents"))
+    if process_collector is not None or network_collector is not None:
+        _sensors = []
+        if process_collector is not None:
+            _sensors.append("process")
+        if network_collector is not None:
+            _sensors.append("network")
+        status_rows.append(("Endpoint Telemetry", True, " + ".join(_sensors)))
+    if intelligence is not None:
+        _ist = intelligence.status()
+        if _ist["learning"]:
+            status_rows.append(("Intelligence", True,
+                                f"learning (day {_ist['learning_day']} of "
+                                f"{_ist['learning_days_total']})"))
+        else:
+            status_rows.append(("Intelligence", True,
+                                f"active — {_ist['threats_learned']:,} threats learned"))
+    if unbound_ok:
+        status_rows.append(("Recursive DNS", True, f"Unbound {dns_upstream_host}:{dns_upstream_port}"))
+    else:
+        status_rows.append(("Upstream DNS", True, f"{dns_upstream_host}:{dns_upstream_port}"))
+    if not allow_external_fallback:
+        status_rows.append(("DNS Leak Guard", True, "local resolver only (fail-closed)"))
+    else:
+        status_rows.append(("DNS Leak Guard", False, "public-DNS fallback ENABLED (install Unbound)"))
+    if zero_log is not None and zero_log.is_active():
+        status_rows.append(("Zero Log", True, "RAM only (no disk)"))
+    else:
+        status_rows.append(("Logging", True, "disk (persistent)"))
+    if mac_randomizer is not None:
+        status_rows.append(("MAC Random", True, "auto on reconnect"))
+    if tls_inspector is not None:
+        status_rows.append(("TLS Inspect", True, f"port {tls_inspector.port}"))
+    web_url = f"http://localhost:{args.web_port}"
+    if args.web:
+        status_rows.append(("Dashboard", True, f"localhost:{args.web_port}"))
+
+    _print_status_box(console, status_rows)
+
+    all_ok = all(ok for _, ok, _ in status_rows)
+    console.print()
+    if all_ok:
+        console.print("  [bold]Protection:[/bold] [bold green]ACTIVE[/bold green]")
+    else:
+        console.print("  [bold]Protection:[/bold] [bold yellow]DEGRADED[/bold yellow] — see ✗ above")
+    if args.web:
+        console.print(f"  Open dashboard: [cyan]{web_url}[/cyan]")
+    console.print("  [dim]Press Ctrl-C to stop.[/dim]\n")
+
+    # Auto-open the dashboard in the browser, but only for an interactive
+    # session with the web UI enabled — never when headless (--no-ui) or when
+    # running under the Service Control Manager (no desktop session).
+    if args.web and not args.no_ui:
+        from .service_manager import is_running_as_service
+        if not is_running_as_service():
+            try:
+                webbrowser.open(web_url)
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------
+    # 13. Run
+    # ------------------------------------------------------------------
+    try:
+        if dashboard:
+            dashboard.run()     # blocks until Ctrl-C
+        else:
+            while True:
+                time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        console.print("\n[dim]Shutting down…[/dim]")
+        if dns_server:
+            dns_server.stop()
+        if unbound:
+            unbound.stop()
+        if tls_inspector:
+            tls_inspector.stop()
+        if mac_randomizer:
+            mac_randomizer.stop()
+        if healer:
+            healer.stop()
+        if fleet_agent is not None:
+            fleet_agent.stop()
+        if edr_engine is not None:
+            edr_engine.stop()
+        if intelligence:
+            intelligence.stop()
+        firewall.stop()
+        # zero_log.disable() must run BEFORE store.stop(): its secure wipe
+        # deletes rows through a fresh connection to the shared-cache RAM
+        # database, which only works while another connection (the Store's
+        # writer thread) is still open. `file::memory:?cache=shared` DBs are
+        # destroyed the instant their last connection closes, so wiping
+        # after store.stop() would silently target an already-gone database
+        # (see docs/TLS_ZEROLOG_AUDIT_REPORT.md).
+        if zero_log:
+            zero_log.disable()
+        store.stop()
+        console.print("[green]Done.[/green]")
+
+
+if __name__ == "__main__":
+    main()

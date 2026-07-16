@@ -75,14 +75,35 @@ def test_not_installed_is_reported():
     assert c.calls == []
 
 
-def test_start_from_stopped_waits_until_healthy():
-    # stopped -> (start) -> starting -> running; pings: down, down, up
+def test_start_from_stopped_succeeds_when_running():
+    # stopped -> (start) -> starting -> running
     c = _controller(["stopped", "starting", "running", "running"],
                     pings=[False, False, False, True, True, True])
     res = c.ensure_running()
     assert res["ok"] and res["reason"] == "started"
     assert c.calls == ["start"]
     assert res["protecting"] is True
+
+
+def test_running_but_api_not_answering_still_starts():
+    """The key real-machine case: the engine PROCESS is up (SCM RUNNING) but its
+    loopback control API hasn't finished binding (every ping fails). Protection
+    is on — START must SUCCEED, not hard-fail with 'Couldn't start protection'."""
+    c = _controller(["stopped", "stopped", "running", "running"],
+                    controls={"start": 0}, pings=[False] * 20)
+    res = c.ensure_running()
+    assert res["ok"] and res["reason"] == "started"
+    assert res["protecting"] is True      # engine process up == protecting
+    assert res["connected"] is False      # live-data link not up yet
+
+
+def test_nonzero_rc_but_running_is_success():
+    """sc start returns 1056 ('already running') on an auto-started service; the
+    SCM says RUNNING, so this is success, not the generic 'error' dialog."""
+    c = _controller(["stopped", "stopped", "running", "running"],
+                    controls={"start": 1056}, pings=[False] * 10)
+    res = c.ensure_running()
+    assert res["ok"] and res["reason"] == "started"
 
 
 def test_permission_denied_surfaces_reason():
@@ -135,9 +156,19 @@ def test_stop_when_not_installed_is_noop_ok():
 def test_snapshot_shape():
     c = _controller(["running"], pings=[True])
     snap = c.snapshot()
-    for k in ("service_state", "installed", "running", "healthy", "protecting", "transitioning"):
+    for k in ("service_state", "installed", "running", "healthy", "connected",
+              "protecting", "transitioning"):
         assert k in snap
     assert snap["protecting"] is True
+
+
+def test_snapshot_protecting_without_api_connection():
+    """Engine RUNNING but control API not answering: protecting True (engine is
+    enforcing), connected/healthy False (no live-data link yet)."""
+    c = _controller(["running"], pings=[False])
+    snap = c.snapshot()
+    assert snap["protecting"] is True
+    assert snap["connected"] is False and snap["healthy"] is False
 
 
 def test_snapshot_not_healthy_when_stopped():
@@ -186,3 +217,29 @@ def test_bridge_app_info_has_version_and_port():
                        client=FakeClient([True]))
     info = b.app_info()
     assert "version" in info and info["web_port"] == 8090
+
+
+def test_bridge_system_log_reads_file(tmp_path, monkeypatch):
+    """system_log tails Valkyrie's operational log off disk (works with the
+    engine down) and always returns a path + a list of lines."""
+    log_dir = tmp_path / "Logs"
+    log_dir.mkdir()
+    (log_dir / "valkyrie-events.log").write_text(
+        "2026-07-16 00:00:00 INFO ValkyrieShield service starting\n"
+        "2026-07-16 00:00:03 ERROR engine crashed during startup/run\n",
+        encoding="utf-8")
+    import valkyrie.config as cfg
+    monkeypatch.setattr(cfg, "LOG_DIR", log_dir, raising=False)
+
+    b = ui_host.Bridge(controller=_controller(["stopped"], pings=[False]))
+    out = b.system_log(limit=50)
+    assert out["path"].endswith("valkyrie-events.log")
+    assert any("engine crashed" in ln for ln in out["lines"])
+
+
+def test_bridge_system_log_missing_file_is_safe(tmp_path, monkeypatch):
+    import valkyrie.config as cfg
+    monkeypatch.setattr(cfg, "LOG_DIR", tmp_path / "nope", raising=False)
+    b = ui_host.Bridge(controller=_controller(["stopped"], pings=[False]))
+    out = b.system_log()
+    assert out["lines"] == [] and "valkyrie-events.log" in out["path"]

@@ -94,7 +94,7 @@ Check "ValkyrieCLI diagnostics runs" ($LASTEXITCODE -eq 0)
 & (Join-Path $installDir "ValkyrieUpdater.exe") --check | Out-Null
 Check "ValkyrieUpdater --check runs (exit 11)" ($LASTEXITCODE -eq 11)
 
-Write-Host "== 9. service start (best effort; safe mode) =="
+Write-Host "== 9. service start + engine health (safe mode) =="
 & sc.exe start $service | Out-Null
 $running = $false
 for ($i=0; $i -lt 30; $i++) {
@@ -102,6 +102,28 @@ for ($i=0; $i -lt 30; $i++) {
   if (((& sc.exe query $service) | Out-String) -match "RUNNING") { $running = $true; break }
 }
 Check "service reached RUNNING" $running -Soft
+
+# RUNNING alone does NOT prove the engine started: the service reports RUNNING to
+# the SCM the instant it hands off to the engine thread. Poll the loopback control
+# API, which only answers once run_engine() has actually brought the engine up.
+# This is the gate that catches a dead/zombie service — e.g. the engine failing to
+# import in the frozen build (valkyrie.__main__ ImportError). Safe mode disables
+# DNS/firewall/unbound but the web/control API still binds, so this is portable.
+$apiOk = $false
+for ($i=0; $i -lt 25; $i++) {
+  try {
+    $r = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:8090/api/stats" -TimeoutSec 3
+    if ($r.StatusCode -eq 200) { $apiOk = $true; break }
+  } catch { }
+  Start-Sleep -Seconds 1
+}
+Check "engine control API answered (engine really started, not a dead service)" $apiOk
+if (-not $apiOk) {
+  Write-Host "  --- valkyrie-events.log (tail) — why the engine did not come up ---"
+  $elog = Join-Path $programData "Logs\valkyrie-events.log"
+  if (Test-Path $elog) { Get-Content $elog -Tail 40 | ForEach-Object { Write-Host "    $_" } }
+  else { Write-Host "    (no event log at $elog)" }
+}
 if ($running) {
   & (Join-Path $installDir "ValkyrieCLI.exe") status | Out-Null
   Check "CLI status against live service" ($LASTEXITCODE -eq 0 -or $LASTEXITCODE -eq 3) -Soft

@@ -16,8 +16,8 @@ Design (see ADR-0017):
     the exact same code path off a service host.
 
 Crucially, this module does **not** reimplement the engine. It reuses the
-existing, working orchestration in :func:`valkyrie.__main__.main` by invoking it
-with service-appropriate defaults (headless, dashboard bound to loopback). That
+existing, working orchestration in :func:`valkyrie.engine_main.main` by invoking
+it with service-appropriate defaults (headless, dashboard bound to loopback). That
 honours the "do not rewrite working systems" constraint: the service is a host,
 not a rewrite.
 """
@@ -66,10 +66,13 @@ def _engine_argv(web_port: int = WEB_PORT) -> list[str]:
 def run_engine(argv: Optional[Sequence[str]] = None) -> int:
     """Run the existing engine orchestration in-process.
 
-    Reuses ``valkyrie.__main__.main`` verbatim by handing it a service-shaped
-    ``sys.argv`` — no engine logic is duplicated here.
+    Reuses ``valkyrie.engine_main.main`` verbatim by handing it a service-shaped
+    ``sys.argv`` — no engine logic is duplicated here. The entry lives in
+    ``engine_main`` (not ``__main__``) because PyInstaller cannot bundle a
+    package submodule named ``__main__``; importing it here failed in the frozen
+    build and left the engine dead. See ``valkyrie/__main__.py``.
     """
-    from .. import __main__ as engine
+    from .. import engine_main as engine
 
     injected = list(argv) if argv is not None else _engine_argv()
     saved = sys.argv
@@ -115,17 +118,58 @@ def _load_win32_service():
             win32event.SetEvent(self._stop_event)
 
         def SvcDoRun(self):
+            import traceback
             from .. import winlog
             servicemanager.LogInfoMsg(f"{SERVICE_NAME}: starting")
             winlog.info(f"{SERVICE_NAME} service starting", event_id=1001)
+
+            # The engine runs on a daemon thread. If it ever throws during
+            # bringup (a failing subsystem, missing dependency, port conflict) or
+            # returns early, we must NOT leave the service sitting as a zombie —
+            # SCM RUNNING with a dead engine, control API never answering, the UI
+            # unable to tell protection is broken. So we (1) log the full reason
+            # to the Windows event log + Valkyrie's file log, and (2) signal the
+            # service to stop, letting the SCM's restart-on-crash recovery
+            # (configured by the installer via `sc failure`) bring it back.
+            self._engine_crashed = False
+
+            def _run_guarded() -> None:
+                try:
+                    run_engine()
+                    # run_engine only returns when the engine's own run loop
+                    # exits — unexpected while the service is meant to be up.
+                    winlog.warning(
+                        f"{SERVICE_NAME}: engine run loop exited unexpectedly",
+                        event_id=1003)
+                except Exception:
+                    self._engine_crashed = True
+                    winlog.error(
+                        f"{SERVICE_NAME}: engine crashed during startup/run — "
+                        f"protection is NOT active:\n{traceback.format_exc()}",
+                        event_id=1053)
+                finally:
+                    # Don't linger as a live-but-useless service.
+                    try:
+                        win32event.SetEvent(self._stop_event)
+                    except Exception:
+                        pass
+
             self._engine_thread = threading.Thread(
-                target=run_engine, name="valkyrie-engine", daemon=True)
+                target=_run_guarded, name="valkyrie-engine", daemon=True)
             self._engine_thread.start()
             # Tell the SCM we are up, otherwise it times out at ~30s (error 1053).
             self.ReportServiceStatus(win32service.SERVICE_RUNNING)
             win32event.WaitForSingleObject(self._stop_event, win32event.INFINITE)
             winlog.info(f"{SERVICE_NAME} service stopping", event_id=1002)
             servicemanager.LogInfoMsg(f"{SERVICE_NAME}: stopped")
+            # A crash-driven stop reports a non-zero exit so the SCM applies its
+            # failure/restart actions instead of treating this as a clean stop.
+            if getattr(self, "_engine_crashed", False):
+                try:
+                    self.ReportServiceStatus(
+                        win32service.SERVICE_STOPPED, win32ExitCode=1)
+                except Exception:
+                    pass
 
     return ValkyrieWindowsService
 
