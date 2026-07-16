@@ -13,11 +13,42 @@ Usage:
 
 from __future__ import annotations
 
+import io
 import sys
-if sys.stdout.encoding != "utf-8":
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-if sys.stderr.encoding != "utf-8":
-    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+
+class _NullIO(io.TextIOBase):
+    """A discard sink used when there is no real console.
+
+    A Windows service (and any windowless frozen build) runs with
+    ``sys.stdout``/``sys.stderr`` set to ``None``. The engine — and rich's
+    ``Console`` — write to them, so the very first access
+    (``sys.stdout.encoding`` below, or any ``console.print``) raised
+    ``AttributeError: 'NoneType' object has no attribute 'encoding'`` and killed
+    the engine before it could start. Swap in a sink that silently swallows
+    output so headless/service runs behave like a normal quiet start.
+    """
+
+    encoding = "utf-8"
+
+    def write(self, s):  # noqa: D401 - discards
+        return len(s)
+
+    def writable(self):
+        return True
+
+
+if sys.stdout is None:
+    sys.stdout = _NullIO()
+if sys.stderr is None:
+    sys.stderr = _NullIO()
+
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        if getattr(_stream, "encoding", None) != "utf-8":
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError, OSError):
+        pass
 
 import argparse
 import platform

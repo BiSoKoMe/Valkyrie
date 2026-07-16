@@ -15,10 +15,12 @@ Run: python tests/test_bringup_resilience.py
 from __future__ import annotations
 
 import inspect
+import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+_REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_REPO))
 
 import valkyrie.engine_main as engine_main
 
@@ -60,6 +62,24 @@ def main() -> int:
         warn_ok = False
         print(f"      _bringup_warn raised: {exc!r}")
     _check("_bringup_warn never raises", warn_ok)
+
+    # A Windows service runs windowless: sys.stdout/err are None. Importing the
+    # engine and printing through rich must not crash — regression for
+    # "AttributeError: 'NoneType' object has no attribute 'encoding'" at
+    # engine_main import, which left the packaged engine dead.
+    code = (
+        "import sys; sys.stdout = None; sys.stderr = None\n"
+        "import valkyrie.engine_main\n"
+        "from rich.console import Console\n"
+        "Console().print('quiet')\n"
+        "sys.__stdout__.write('IMPORT_OK')\n"
+    )
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True,
+                       text=True, cwd=str(_REPO))
+    ok = r.returncode == 0 and "IMPORT_OK" in (r.stdout or "")
+    if not ok:
+        print("      stdout=None import failed:\n" + (r.stderr or "").strip()[-600:])
+    _check("engine imports + prints with no console (sys.stdout is None)", ok)
 
     print("\n" + "=" * 48)
     if _FAILURES:
