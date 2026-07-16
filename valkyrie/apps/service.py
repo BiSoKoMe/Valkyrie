@@ -16,8 +16,8 @@ Design (see ADR-0017):
     the exact same code path off a service host.
 
 Crucially, this module does **not** reimplement the engine. It reuses the
-existing, working orchestration in :func:`valkyrie.__main__.main` by invoking it
-with service-appropriate defaults (headless, dashboard bound to loopback). That
+existing, working orchestration in :func:`valkyrie.engine_main.main` by invoking
+it with service-appropriate defaults (headless, dashboard bound to loopback). That
 honours the "do not rewrite working systems" constraint: the service is a host,
 not a rewrite.
 """
@@ -66,10 +66,13 @@ def _engine_argv(web_port: int = WEB_PORT) -> list[str]:
 def run_engine(argv: Optional[Sequence[str]] = None) -> int:
     """Run the existing engine orchestration in-process.
 
-    Reuses ``valkyrie.__main__.main`` verbatim by handing it a service-shaped
-    ``sys.argv`` — no engine logic is duplicated here.
+    Reuses ``valkyrie.engine_main.main`` verbatim by handing it a service-shaped
+    ``sys.argv`` — no engine logic is duplicated here. The entry lives in
+    ``engine_main`` (not ``__main__``) because PyInstaller cannot bundle a
+    package submodule named ``__main__``; importing it here failed in the frozen
+    build and left the engine dead. See ``valkyrie/__main__.py``.
     """
-    from .. import __main__ as engine
+    from .. import engine_main as engine
 
     injected = list(argv) if argv is not None else _engine_argv()
     saved = sys.argv

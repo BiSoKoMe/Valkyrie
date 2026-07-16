@@ -32,7 +32,7 @@ def _ns(**kw) -> argparse.Namespace:
 
 
 def main() -> int:
-    from valkyrie.__main__ import _apply_all_profile, main as _main  # noqa: F401
+    from valkyrie.engine_main import _apply_all_profile, main as _main  # noqa: F401
     from run_valkyrie import _augment_argv
 
     print("\n=== one-app full-stack profile (--all) ===\n")

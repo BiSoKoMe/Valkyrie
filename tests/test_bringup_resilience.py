@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import valkyrie.__main__ as engine_main
+import valkyrie.engine_main as engine_main
 
 _FAILURES: list[str] = []
 

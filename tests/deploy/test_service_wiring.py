@@ -42,7 +42,7 @@ def test_run_engine_injects_and_restores_argv(monkeypatch):
     def fake_main():
         captured["argv"] = list(sys.argv)
 
-    import valkyrie.__main__ as engine
+    import valkyrie.engine_main as engine
     monkeypatch.setattr(engine, "main", fake_main)
 
     original = list(sys.argv)

@@ -80,6 +80,22 @@ HIDDEN += [
     "win32event", "servicemanager", "win32evtlog", "win32evtlogutil",
 ]
 
+# Bundle the ENTIRE valkyrie package. The engine's orchestration root
+# (valkyrie.engine_main) and everything it imports lazily inside main()
+# (intelligence, edr, fleet, telemetry, resolver helpers…) must all be present,
+# or the service starts, finds no engine, and dies. Historically the engine root
+# lived in valkyrie/__main__.py, which PyInstaller silently drops from a frozen
+# build (a package submodule named __main__ collides with the bootloader's own),
+# taking the whole engine subtree with it. Enumerating every submodule here makes
+# the packaged engine independent of PyInstaller's import-following heuristics.
+# __main__ itself is excluded — it's a shim only meaningful for `python -m`.
+try:
+    HIDDEN += collect_submodules(
+        "valkyrie", filter=lambda name: not name.endswith("__main__"))
+except Exception:
+    pass
+HIDDEN += ["valkyrie.engine_main"]
+
 # Bundle the ENTIRE Chromium renderer so the app is self-contained: PySide6's
 # Qt WebEngine ships QtWebEngineProcess(.exe), the Chromium blob, ICU data,
 # locales and translations as *data + binaries*, which collect_submodules alone
