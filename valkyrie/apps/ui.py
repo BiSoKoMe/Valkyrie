@@ -372,6 +372,12 @@ def _handle_no_webview(bridge: Bridge) -> int:
 def main(argv: Optional[list[str]] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
 
+    # This is a windowed process; silence the console windows its child
+    # processes (sc.exe, netsh, powershell, unbound…) would otherwise flash on
+    # Windows. Must run before anything spawns a subprocess. No-op off Windows.
+    from .._winquiet import install as _install_winquiet
+    _install_winquiet()
+
     # Headless convenience modes (also used by tests / tray shortcuts / CI).
     if "--selfcheck" in args:
         return selfcheck()
