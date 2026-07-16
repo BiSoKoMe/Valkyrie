@@ -273,6 +273,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     (``ValkyrieService.exe install``) or the CLI (``valkyrie service install``):
     both go through the ``sc``-based :func:`control`.
     """
+    # The service host runs windowless; silence the console windows its child
+    # processes (sc.exe, netsh, unbound…) would flash on Windows. No-op elsewhere.
+    from .._winquiet import install as _install_winquiet
+    _install_winquiet()
+
     args = list(sys.argv[1:] if argv is None else argv)
 
     if args:

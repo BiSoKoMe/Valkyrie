@@ -43,10 +43,13 @@ from .ui_host import Bridge
 APP_URL = f"http://127.0.0.1:{WEB_PORT}/app"
 DASHBOARD_URL = f"http://127.0.0.1:{WEB_PORT}/"
 
-# Microsoft's Evergreen WebView2 runtime bootstrapper (official, stable link).
-# The installer installs the runtime; this is the in-app repair path if it is
-# somehow missing at launch.
-WEBVIEW2_DOWNLOAD_URL = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+# The window renders in Valkyrie's OWN bundled Chromium (Qt WebEngine) — never
+# Microsoft Edge/WebView2 (ADR-0024). We pin pywebview to the Qt backend and
+# qtpy to PySide6 so nothing in the frozen product reaches for a system runtime.
+GUI_BACKEND = "qt"
+import os as _os
+_os.environ.setdefault("QT_API", "pyside6")
+_os.environ.setdefault("PYWEBVIEW_GUI", "qt")
 
 # Native window geometry. A calm, generous canvas — large spacing is part of the
 # design language, so the default is roomy but fits a 1366×768 laptop.
@@ -75,47 +78,17 @@ def _webview_importable() -> bool:
 
 
 def _backend_importable() -> bool:
-    """On Windows the pywebview WinForms/WebView2 backend needs pythonnet's CLR
-    (`clr`). If it can't import, the window can't be created — so a frozen build
-    that dropped pythonnet is caught here rather than at the user's first launch.
-    Off Windows there is no CLR requirement."""
-    if not is_windows():
-        return True
+    """True if the bundled Chromium renderer (Qt WebEngine, via qtpy → PySide6)
+    is importable. This is what draws the window; if it can't import, a frozen
+    build that dropped PySide6/QtWebEngine is caught here rather than at the
+    user's first launch. Platform-independent — Qt WebEngine ships its own
+    Chromium on every OS, so there is no Microsoft/WebView2 runtime to check."""
     try:
-        import clr  # noqa: F401
+        import qtpy  # noqa: F401
+        from qtpy import QtWebEngineWidgets  # noqa: F401
         return True
     except Exception:
         return False
-
-
-def _webview2_installed() -> bool:
-    """True if the Edge WebView2 runtime is present (Windows only).
-
-    Checked via the runtime's Evergreen client key in either the per-machine or
-    WOW6432 hive. Off Windows this is not applicable, so we return True and let
-    the toolkit decide.
-    """
-    if not is_windows():
-        return True
-    try:
-        import winreg
-    except Exception:
-        return True
-    guid = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"  # WebView2 runtime client id
-    subkeys = (
-        r"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\\" + guid,
-        r"SOFTWARE\Microsoft\EdgeUpdate\Clients\\" + guid,
-    )
-    for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
-        for sub in subkeys:
-            try:
-                with winreg.OpenKey(root, sub) as k:
-                    pv, _ = winreg.QueryValueEx(k, "pv")
-                    if pv and pv not in ("", "0.0.0.0"):
-                        return True
-            except OSError:
-                continue
-    return False
 
 
 def _native_message(title: str, text: str, ask: bool = False) -> bool:
@@ -137,30 +110,22 @@ def _native_message(title: str, text: str, ask: bool = False) -> bool:
 
 def selfcheck() -> int:
     """Report whether the native desktop window can run. Exit 0 if the *build*
-    is sound.
-
-    Two classes of signal, deliberately separated:
-
-      * **Build integrity** (gates the exit code): the SPA is bundled, pywebview
-        imports, and the pythonnet/clr backend imports. If any of these fail the
-        frozen build is broken and could only fall back — so CI must fail. This
-        is what the packaging smoke test asserts.
-      * **Runtime environment** (informational only): whether the Edge WebView2
-        runtime is present on *this* machine. That is provisioned by the
-        installer and re-checked at launch, so it must not fail a build on a CI
-        runner whose runtime registration differs.
+    is sound (the SPA is bundled, pywebview imports, and the bundled Chromium /
+    Qt WebEngine renderer imports). Everything the window needs ships *inside*
+    the product — there is no Microsoft/WebView2 runtime to probe — so this fully
+    determines whether the frozen build can draw its window. The packaging smoke
+    test gates the build on it.
 
     Prints a machine-greppable one-liner plus a short diagnosis.
     """
     idx = bool(_app_index())
     wv = _webview_importable()
     backend = _backend_importable()
-    wv2 = _webview2_installed()
     build_ok = idx and wv and backend
     print(f"Valkyrie selfcheck: spa={'ok' if idx else 'MISSING'} "
           f"webview={'ok' if wv else 'MISSING'} "
-          f"backend={'ok' if backend else 'MISSING'} "
-          f"webview2_runtime={'ok' if wv2 else 'absent(installed by setup)'} "
+          f"chromium={'ok' if backend else 'MISSING'} "
+          f"engine=qtwebengine(bundled) "
           f"frozen={is_frozen()} "
           f"=> build_{'OK' if build_ok else 'BROKEN'}")
     if not build_ok:
@@ -169,7 +134,8 @@ def selfcheck() -> int:
         if not wv:
             print("  - pywebview not importable (package not bundled)")
         if not backend:
-            print("  - pythonnet/clr backend not importable (window cannot be created)")
+            print("  - bundled Chromium (qtpy/PySide6 QtWebEngine) not importable "
+                  "(window cannot be created)")
     return 0 if build_ok else 1
 
 
@@ -249,6 +215,32 @@ def _build_tray(bridge: Bridge):
 # Native webview host
 # ---------------------------------------------------------------------------
 
+def _serve_app(app_dir: Path):
+    """Serve the SPA directory over a loopback HTTP origin bound to an ephemeral
+    port. Returns ``(base_url, httpd)`` or ``None`` if a server can't be started.
+
+    Static files only — the API is provided by the in-process JS bridge, so a
+    404 for ``/api/*`` here is harmless. Bound to 127.0.0.1 so nothing off the
+    machine can reach it."""
+    try:
+        import functools
+        import http.server
+
+        class _Handler(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *args):  # keep the windowed app quiet
+                pass
+
+        handler = functools.partial(_Handler, directory=str(app_dir))
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        httpd.daemon_threads = True
+        port = httpd.server_address[1]
+        threading.Thread(target=httpd.serve_forever, name="valkyrie-ui-http",
+                         daemon=True).start()
+        return f"http://127.0.0.1:{port}", httpd
+    except Exception:
+        return None
+
+
 def _run_webview(bridge: Bridge, intro: bool, hidden: bool = False) -> bool:
     """Run the native desktop window. Returns False (without side effects) when
     the webview toolkit or the bundled SPA are unavailable, so the caller can
@@ -258,21 +250,45 @@ def _run_webview(bridge: Bridge, intro: bool, hidden: bool = False) -> bool:
     autostart path, where protection is already running and the user opens the
     window only when they want it."""
     index = _app_index()
-    if index is None:
+    # Diagnostics: record exactly which SPA path we resolved (and whether it
+    # exists) so a "File not found" in the window is never a mystery. Handing
+    # WebView2 a non-existent path is what produces the Edge ERR_FILE_NOT_FOUND
+    # page, so we refuse to do it and fall back to a native dialog instead.
+    try:
+        from .. import winlog
+        winlog.info(f"UI: SPA index -> {index} (exists={bool(index and index.exists())}, "
+                    f"frozen={is_frozen()})", event_id=1100)
+    except Exception:
+        pass
+    if index is None or not index.exists():
         return False
     try:
         import webview
     except Exception:
         return False
 
-    url = index.as_uri()
-    if intro:
-        url += "?intro=1"
+    # Serve the SPA over a private loopback HTTP origin instead of a file:// URL.
+    # A file:// URL with a query string (…/index.html?intro=1) can be mis-parsed
+    # by a Chromium renderer as a literal filename → "File not found"; http avoids
+    # every such quirk, and the JS bridge (window.pywebview.api) works identically.
+    serve = _serve_app(index.parent)
+    if serve is not None:
+        base, httpd = serve
+        url = f"{base}/{index.name}" + ("?intro=1" if intro else "")
+    else:  # extremely unlikely — degrade to file:// rather than not opening
+        httpd = None
+        url = index.as_uri() + ("?intro=1" if intro else "")
 
-    # Create the window and enter the GUI loop. Any failure here — most often a
-    # missing WebView2 runtime or an un-frozen backend — must be caught (not just
-    # the import above) so the caller can show a native message instead of the
-    # process dying silently in a windowed build.
+    try:
+        from .. import winlog
+        winlog.info(f"UI: window url -> {url} (engine=qtwebengine)", event_id=1101)
+    except Exception:
+        pass
+
+    # Create the window and enter the GUI loop. Any failure here — a missing Qt
+    # WebEngine (Chromium) backend, most likely — must be caught (not just the
+    # import above) so the caller can show a native message instead of the process
+    # dying silently in a windowed build.
     tray = None
     try:
         window = webview.create_window(
@@ -297,12 +313,19 @@ def _run_webview(bridge: Bridge, intro: bool, hidden: bool = False) -> bool:
             bridge.tray = tray
             threading.Thread(target=tray.run, name="valkyrie-tray", daemon=True).start()
 
-        webview.start()  # blocks until the window is destroyed
+        # Pin the renderer to Valkyrie's bundled Chromium (Qt WebEngine); never
+        # the system Edge/WebView2.
+        webview.start(gui=GUI_BACKEND)  # blocks until the window is destroyed
         return True
     except Exception as exc:  # noqa: BLE001 - report, then let main() handle it
         sys.stderr.write(f"[valkyrie-ui] native window failed to start: {exc}\n")
         return False
     finally:
+        if httpd is not None:
+            try:
+                httpd.shutdown()
+            except Exception:
+                pass
         if tray is not None:
             try:
                 tray.stop()
@@ -317,28 +340,18 @@ def _run_webview(bridge: Bridge, intro: bool, hidden: bool = False) -> bool:
 def _handle_no_webview(bridge: Bridge) -> int:
     """The native window could not start.
 
-    In the **installed product** this must behave like an application, not a web
-    page: show a native dialog and, if the WebView2 runtime is missing, offer to
-    install it — never dump the user into a browser (which is how the app ended
-    up "going to Google"). Only a **source/dev** run opens the browser preview,
-    where that is a convenience rather than the product.
+    Because Valkyrie bundles its own Chromium (Qt WebEngine), the only way this
+    happens in the **installed product** is a genuinely broken build/system — so
+    it must behave like an application, not a web page: show a native dialog and
+    **never** open a browser. Protection is unaffected (the service runs
+    independently). Only a **source/dev** run opens the browser preview, where
+    that is a convenience rather than the product.
     """
     if is_frozen():
-        if not _webview2_installed():
-            wants = _native_message(
-                "Valkyrie",
-                "Valkyrie needs the Microsoft Edge WebView2 runtime to show its "
-                "window. Protection is installed and will keep running in the "
-                "background.\n\nInstall the WebView2 runtime now?",
-                ask=True,
-            )
-            if wants:
-                webbrowser.open(WEBVIEW2_DOWNLOAD_URL)
-            return 0
         _native_message(
             "Valkyrie",
             "Valkyrie's window could not start on this system. Protection is "
-            "installed and running in the background. Please reinstall Valkyrie "
+            "installed and running in the background.\n\nPlease reinstall Valkyrie "
             "or contact support if this continues.",
         )
         return 1
@@ -347,7 +360,7 @@ def _handle_no_webview(bridge: Bridge) -> int:
     client = bridge.client
     target = APP_URL if client.ping() else DASHBOARD_URL
     print(_status_line(client))
-    print(f"[dev] native webview unavailable — opening preview at {target}")
+    print(f"[dev] native window unavailable — opening preview at {target}")
     webbrowser.open(target)
     return 0
 
@@ -358,6 +371,12 @@ def _handle_no_webview(bridge: Bridge) -> int:
 
 def main(argv: Optional[list[str]] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+
+    # This is a windowed process; silence the console windows its child
+    # processes (sc.exe, netsh, powershell, unbound…) would otherwise flash on
+    # Windows. Must run before anything spawns a subprocess. No-op off Windows.
+    from .._winquiet import install as _install_winquiet
+    _install_winquiet()
 
     # Headless convenience modes (also used by tests / tray shortcuts / CI).
     if "--selfcheck" in args:

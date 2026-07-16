@@ -26,6 +26,8 @@ ADR-0017 for how the two relate).
 | [0020](0020-filesystem-layout-and-data-relocation.md) | Filesystem layout & data relocation | Accepted |
 | [0021](0021-update-mechanism.md) | Signed update mechanism | Accepted |
 | [0022](0022-windows-integration-and-ci-build.md) | Windows integration & CI build/validation pipeline | Accepted |
+| [0023](0023-desktop-application-shell.md) | Desktop application shell (SPA in a native window) | Accepted |
+| [0024](0024-bundled-chromium-ui-engine.md) | Bundle our own Chromium for the window (no WebView2) | Accepted |
 | [0023](0023-desktop-application-shell.md) | Native desktop application shell & zero-friction lifecycle | Accepted |
 
 The end-to-end plan that sequences the deployment work (0017–0022) is in

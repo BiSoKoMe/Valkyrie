@@ -122,26 +122,13 @@ begin
   Result := True;
 end;
 
-// The desktop app renders inside the Edge WebView2 runtime. It ships by default
-// on Windows 11 but can be absent on Windows 10, and without it Valkyrie has
-// no window to draw into. Detect it, and if missing, download + silently install
-// Microsoft's Evergreen bootstrapper during setup so the app "just opens".
-function WebView2Installed(): Boolean;
-var pv: String;
-begin
-  Result :=
-    RegQueryStringValue(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', pv) or
-    RegQueryStringValue(HKLM, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', pv) or
-    RegQueryStringValue(HKCU, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', pv);
-  if Result and (pv = '0.0.0.0') then
-    Result := False;
-end;
-
-// The frozen Python runtime (and pythonnet's CLR) link against the Visual C++
-// 2015-2022 runtime. PyInstaller bundles the core CRT DLLs, but the shared
-// vcruntime/msvcp can still be required by native extensions on a clean machine.
-// Install the official x64 redistributable silently if its registry marker is
-// absent — best-effort, exactly like WebView2: never fail setup over it.
+// Valkyrie ships its OWN Chromium (Qt WebEngine) inside the install — it does
+// NOT use, need, or install Microsoft Edge/WebView2 (ADR-0024). The only system
+// runtime it relies on is the standard Visual C++ 2015-2022 x64 redistributable
+// that Qt's Chromium links against. PyInstaller bundles the core CRT, but on a
+// bare machine the shared vcruntime/msvcp may still be required, so install the
+// official redistributable silently when its registry marker is absent —
+// best-effort, never fails setup.
 function VCRedistInstalled(): Boolean;
 var installed: Cardinal;
 begin
@@ -152,24 +139,9 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Boot, VC: String;
+  VC: String;
   ResultCode: Integer;
 begin
-  if (CurStep = ssInstall) and (not WebView2Installed()) then
-  begin
-    Boot := ExpandConstant('{tmp}\MicrosoftEdgeWebview2Setup.exe');
-    try
-      DownloadTemporaryFile(
-        'https://go.microsoft.com/fwlink/p/?LinkId=2124703',
-        'MicrosoftEdgeWebview2Setup.exe', '', nil);
-    except
-      // Offline or download blocked: the app itself detects the missing runtime
-      // at launch and offers to install it, so setup must not fail here.
-    end;
-    if FileExists(Boot) then
-      Exec(Boot, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  end;
-
   if (CurStep = ssInstall) and (not VCRedistInstalled()) then
   begin
     VC := ExpandConstant('{tmp}\vc_redist.x64.exe');

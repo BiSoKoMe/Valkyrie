@@ -66,27 +66,40 @@ def test_installer_launches_desktop_ui():
     assert "ValkyrieService.exe" in iss and "install" in iss
     assert "Valkyrie.exe" in iss
     # No shortcut or launch opens a browser at the local dashboard — the product
-    # is the native app, never a localhost web page. (The only external URLs the
-    # installer may contain are Microsoft's own runtime downloads — WebView2 and
-    # the VC++ redistributable — served from microsoft.com / aka.ms.)
+    # is the native app, never a localhost web page. (The only external URL the
+    # installer may contain is Microsoft's VC++ redistributable, served from
+    # aka.ms — the standard C++ runtime, not a browser engine.)
     assert "127.0.0.1" not in iss and "localhost" not in iss
-    MS_HOSTS = ("microsoft.com", "aka.ms", "MicrosoftEdgeWebview2")
+    MS_HOSTS = ("microsoft.com", "aka.ms")
     for line in iss.splitlines():
         if "http://" in line or "https://" in line:
             assert any(h in line for h in MS_HOSTS), \
                 f"unexpected external URL in installer: {line.strip()}"
 
 
-def test_installer_provisions_webview2_runtime():
-    # The native window needs the Edge WebView2 runtime; the installer must
-    # detect and install it so the app has a window to draw into.
+def test_installer_is_independent_of_webview2():
+    # Valkyrie ships its own Chromium (Qt WebEngine); the installer must NOT
+    # detect, download, or install Microsoft Edge/WebView2 (ADR-0024). We check
+    # the *mechanics* are gone (a comment may still mention the word to explain
+    # the choice): no runtime download, no registry detection, no bootstrapper.
     iss = (REPO / "packaging" / "inno" / "Valkyrie.iss").read_text(encoding="utf-8")
-    assert "WebView2Installed" in iss and "MicrosoftEdgeWebview2Setup" in iss
+    assert "MicrosoftEdgeWebview2Setup" not in iss
+    assert "WebView2Installed(" not in iss
+    assert "LinkId=2124703" not in iss  # the WebView2 evergreen bootstrapper URL
+    assert "EdgeUpdate" not in iss       # the WebView2 runtime registry detection
+
+
+def test_pyinstaller_spec_bundles_own_chromium():
+    # The frozen build must bundle PySide6 / Qt WebEngine (its own Chromium), and
+    # must not reach for the Edge/WebView2 (winforms/pythonnet) backend.
+    spec = (REPO / "packaging" / "pyinstaller" / "valkyrie.spec").read_text(encoding="utf-8")
+    assert "PySide6" in spec and "QtWebEngine" in spec
+    assert "edgechromium" not in spec and "pythonnet" not in spec
 
 
 def test_installer_provisions_vcredist_runtime():
-    # The frozen runtime / pythonnet CLR link against the VC++ 2015-2022 runtime;
-    # the installer detects and silently installs it (best-effort) on clean boxes.
+    # Qt WebEngine's Chromium links against the VC++ 2015-2022 runtime; the
+    # installer detects and silently installs it (best-effort) on clean boxes.
     iss = (REPO / "packaging" / "inno" / "Valkyrie.iss").read_text(encoding="utf-8")
     assert "VCRedistInstalled" in iss and "vc_redist.x64.exe" in iss
 
