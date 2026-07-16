@@ -138,6 +138,7 @@
       checkUpdate: async () => { const b = bridge(); if (b) { try { return await b.check_update(); } catch (_) {} } return { available: false }; },
       telemetryKill: async () => { const b = bridge(); if (b && b.telemetry_kill) { try { return await b.telemetry_kill(); } catch (_) {} } return null; },
       telemetryRestore: async () => { const b = bridge(); if (b && b.telemetry_restore) { try { return await b.telemetry_restore(); } catch (_) {} } return null; },
+      systemLog: async () => { const b = bridge(); if (b && b.system_log) { try { return await b.system_log(); } catch (_) {} } return { path: "", lines: [] }; },
       openExternal: (u) => { const b = bridge(); if (b) { b.open_external(u); } else { window.open(u, "_blank"); } },
       window: {
         minimize: () => { const b = bridge(); b && b.minimize && b.minimize(); },
@@ -619,6 +620,28 @@
   /* ---- Logs ---- */
   function LogsPage(host) {
     host.append(head("Logs", "The raw decision stream, for when you want the detail. Search by domain, app, or decision.", "Everything"));
+
+    // System log: service + engine lifecycle (starts, stops, and any crash
+    // reason), read straight off disk. Shows even when protection is down — this
+    // is where a failed start explains itself.
+    const sysCard = el("div", { class: "card", style: "margin-bottom:16px" });
+    sysCard.appendChild(el("div", { class: "section-head", style: "margin:0 0 8px" }, el("h3", { text: "System" })));
+    const sysBox = el("pre", { class: "syslog" });
+    sysBox.textContent = "Reading system log…";
+    sysCard.appendChild(sysBox);
+    const sysPath = el("div", { class: "syslog__path" });
+    sysCard.appendChild(sysPath);
+    host.append(sysCard);
+    (async () => {
+      try {
+        const sl = await Data.systemLog();
+        const lines = (sl && sl.lines) || [];
+        sysBox.textContent = lines.length ? lines.join("\n") : "No system log entries yet.";
+        sysPath.textContent = (sl && sl.path) || "";
+        sysBox.scrollTop = sysBox.scrollHeight;
+      } catch (_) { sysBox.textContent = "Could not read the system log."; }
+    })();
+
     const search = el("input", { type: "text", placeholder: "Filter by domain, app or decision…" });
     host.append(el("div", { class: "searchbar" }, [icon("i-logs"), search]));
     const card = el("div", { class: "card" }), feed = el("div", { class: "feed" });

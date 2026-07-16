@@ -156,6 +156,15 @@ body[data-protecting="true"] .ambient__glow--a { background: radial-gradient(cir
   transition: transform .4s var(--ease-out), border-color .4s var(--ease), box-shadow .4s var(--ease-out);
 }
 .card--hover:hover { transform: translateY(-3px); border-color: var(--line-2); box-shadow: var(--shadow-2); }
+
+/* system (operational) log block on the Logs page */
+.syslog {
+  margin: 0; max-height: 240px; overflow: auto;
+  background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r-s);
+  padding: 12px 14px; font-family: var(--mono); font-size: 12px; line-height: 1.6;
+  color: var(--ink-1); white-space: pre-wrap; word-break: break-word;
+}
+.syslog__path { margin-top: 8px; font-family: var(--mono); font-size: 11px; color: var(--ink-3); word-break: break-all; }
 .grid { display: grid; gap: 18px; }
 .grid--stats { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
 .grid--2 { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }

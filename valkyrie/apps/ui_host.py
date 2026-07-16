@@ -111,41 +111,69 @@ class ServiceController:
         return self.state() != _NOT_INSTALLED
 
     def healthy(self) -> bool:
-        """True when the control API answers — i.e. the *engine* is up, not just
-        the process. This is the signal the UI actually cares about."""
+        """True when the control API answers — i.e. the loopback dashboard has
+        finished binding and we can pull live numbers from the engine."""
         return self.client.ping()
 
     def snapshot(self) -> dict:
-        """A compact status object the UI polls to drive its state machine."""
+        """A compact status object the UI polls to drive its state machine.
+
+        Two distinct signals, deliberately separated:
+
+          * ``protecting`` — the SCM reports the engine **process** RUNNING. The
+            engine begins enforcing (DNS sinkhole, firewall, detection) as it
+            comes up; this is what the home screen binds to. The service reports
+            RUNNING to the SCM as soon as it starts, so this flips true within a
+            second of a start.
+          * ``connected`` (== ``healthy``) — the engine's **loopback control
+            API** is answering. This binds *last*, only after the slow,
+            network-touching bringup steps (firewall load, resolver launch, root
+            hints, upstream probe). It gates *live data*, not protection: the
+            engine can be protecting for many seconds before the API answers.
+
+        Tying "protecting" to the API answering (as we used to) made a perfectly
+        healthy but still-booting engine look like a failed start — the source of
+        the "Couldn't start protection" dialog on real machines, where that
+        bringup is real work rather than the CI safe-mode no-op.
+        """
         state = self.state()
-        healthy = self.healthy() if state == _RUNNING else False
+        running = state == _RUNNING
+        connected = self.healthy() if running else False
         return {
             "service_state": state,
             "installed": state != _NOT_INSTALLED,
-            "running": state == _RUNNING,
-            "healthy": healthy,
-            # "protecting" is the single boolean the home screen binds to: the
-            # engine is confirmed answering, not merely registered.
-            "protecting": healthy,
+            "running": running,
+            # "healthy"/"connected": the live-data link (control API answering).
+            "healthy": connected,
+            "connected": connected,
+            # "protecting": the engine process is up and enforcing.
+            "protecting": running,
             "transitioning": state in ("starting", "stopping", "continuing", "pausing"),
         }
 
     # -- control -------------------------------------------------------------
     def ensure_running(self, timeout: Optional[float] = None) -> dict:
         """Ensure protection is on, starting the service if necessary, and wait
-        until it is *healthy*.
+        until the engine **process** is RUNNING.
 
-        Returns a result dict: ``{ok, state, healthy, reason}``. ``reason`` is
-        one of ``already_running``, ``started``, ``not_installed``,
-        ``permission_denied``, ``timeout``, ``error`` so the UI can react
-        precisely (celebrate, or guide the user) — never fail silently.
+        Success is gated on the SCM reaching RUNNING — i.e. the engine is up and
+        enforcing — **not** on the loopback control API answering. That API binds
+        last (after the resolver/firewall/root-hints bringup), so waiting for it
+        here made a healthy-but-still-booting engine report a failed start. The
+        live-data link is established separately by the UI poller.
+
+        Returns a result dict: ``{ok, state, healthy, connected, protecting,
+        reason, detail}``. ``reason`` is one of ``already_running``, ``started``,
+        ``not_installed``, ``permission_denied``, ``timeout``, ``error`` so the
+        UI can react precisely — never fail silently.
         """
         timeout = self.start_timeout if timeout is None else timeout
 
         if not self.installed():
             return self._result(False, "not_installed")
 
-        if self.snapshot()["protecting"]:
+        # Already up (engine process RUNNING) — nothing to do.
+        if self.state() == _RUNNING:
             return self._result(True, "already_running")
 
         try:
@@ -153,21 +181,25 @@ class ServiceController:
         except PermissionError:
             return self._result(False, "permission_denied")
         except Exception as exc:  # noqa: BLE001 - surface any SCM failure cleanly
+            # The control call raised, but the service may still be coming up
+            # (e.g. it was already mid-start): trust the SCM state over the rc.
+            if self._wait_running(timeout):
+                return self._result(True, "started")
             return self._result(False, "error", detail=str(exc))
 
-        if rc != 0:
-            # sc's access-denied exit code is 5; treat it as a distinct,
-            # actionable outcome so the UI can offer an elevated retry.
-            reason = "permission_denied" if rc == 5 else "error"
-            # It may already be starting despite a non-zero rc (race with SCM);
-            # fall through to the health wait before giving up.
-            if not self._wait_healthy(timeout):
-                return self._result(False, reason, detail=f"sc start rc={rc}")
-            return self._result(True, "started")
+        # sc's access-denied exit code is 5. If we're genuinely not running,
+        # that's a real permission problem the UI should surface distinctly.
+        if rc == 5:
+            if self.state() == _RUNNING:
+                return self._result(True, "started")
+            return self._result(False, "permission_denied", detail="sc start rc=5")
 
-        if self._wait_healthy(timeout):
+        # rc 0, 1056 ("already running"), or any other code: the authoritative
+        # signal is whether the SCM reaches RUNNING. Succeed the moment the
+        # engine process is up; the control-API link catches up in the poller.
+        if self.state() == _RUNNING or self._wait_running(timeout):
             return self._result(True, "started")
-        return self._result(False, "timeout")
+        return self._result(False, "timeout", detail=f"sc start rc={rc}")
 
     def stop(self, timeout: Optional[float] = None) -> dict:
         """Stop the protection service and wait for it to leave RUNNING."""
@@ -194,13 +226,19 @@ class ServiceController:
         return self.ensure_running(timeout)
 
     # -- helpers -------------------------------------------------------------
-    def _wait_healthy(self, timeout: float) -> bool:
+    def _wait_running(self, timeout: float) -> bool:
+        """Wait until the SCM reports the engine process RUNNING.
+
+        This is fast — the service reports RUNNING to the SCM as soon as it hands
+        off to the engine thread — so a start feels instant even though the
+        engine keeps warming up (and its control API keeps binding) behind it.
+        """
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            if self.state() == _RUNNING and self.client.ping():
+            if self.state() == _RUNNING:
                 return True
             self.sleep(self.poll_interval)
-        return self.state() == _RUNNING and self.client.ping()
+        return self.state() == _RUNNING
 
     def _wait_stopped(self, timeout: float) -> bool:
         deadline = time.monotonic() + timeout
@@ -218,6 +256,7 @@ class ServiceController:
             "detail": detail,
             "state": snap["service_state"],
             "healthy": snap["healthy"],
+            "connected": snap["connected"],
             "protecting": snap["protecting"],
         }
 
@@ -402,6 +441,27 @@ class Bridge:
             return info if isinstance(info, dict) else {"available": False}
         except Exception as exc:  # noqa: BLE001
             return {"available": False, "error": str(exc)}
+
+    def system_log(self, limit: int = 200) -> dict:
+        """Tail of Valkyrie's operational log — service start/stop and, crucially,
+        any engine crash traceback (written by the service host on failure).
+
+        Read straight off disk, so it answers "why won't protection start?" even
+        when the engine is down and the control API is unreachable. Returns the
+        newest ``limit`` lines (oldest first) plus the absolute path.
+        """
+        try:
+            from ..config import LOG_DIR
+            path = LOG_DIR / "valkyrie-events.log"
+            n = max(1, min(int(limit), 1000))
+            text = path.read_text(encoding="utf-8", errors="replace")
+            lines = text.splitlines()[-n:]
+            return {"path": str(path), "lines": lines}
+        except OSError:
+            from ..config import LOG_DIR
+            return {"path": str(LOG_DIR / "valkyrie-events.log"), "lines": []}
+        except Exception as exc:  # noqa: BLE001
+            return {"path": "", "lines": [], "error": str(exc)}
 
     def open_external(self, url: str) -> bool:
         """Open a link in the user's real browser (docs, support). Guarded to
