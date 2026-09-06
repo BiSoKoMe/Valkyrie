@@ -246,7 +246,22 @@ class BehaviorGraph:
         if not is_stable_key(pkey):
             live = self._live_pid.get((ev.host, ev.actor.pid))
             if live and live in self._procs:
-                return self._procs[live]
+                node = self._procs[live]
+                # Write the resolved identity back onto the event.
+                #
+                # Only exec events carry a start time; file and network events
+                # from the same collector do not, so their ``pkey`` is the
+                # unstable "host:pid:?" form. Resolving that here but leaving
+                # the event alone meant every downstream consumer disagreed
+                # with the graph: rules grouping by ``ev.pkey`` saw one bucket
+                # per event, and the correlator clustered every file and
+                # network finding into its own chain instead of joining the
+                # process lineage that caused it. Correlation that silently
+                # never correlates is worse than none, because it looks like
+                # quiet.
+                if node.ref.start_ts:
+                    ev.actor.start_ts = node.ref.start_ts
+                return node
         node = self._procs.get(pkey)
         if node is None:
             node = ProcessNode(pkey=pkey, ref=ev.actor, host=ev.host,

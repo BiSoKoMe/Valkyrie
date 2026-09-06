@@ -52,15 +52,25 @@ class CollectorHealth:
     running:     bool = False
     started_at:  float = 0.0
     emitted:     int = 0
-    dropped:     int = 0          # events the kernel/ring could not deliver
+    dropped:     int = 0          # ring buffer was full — a genuine FAILURE
+    throttled:   int = 0          # over a per-process budget — a policy DECISION
+    filtered:    int = 0          # deliberately uninteresting — policy WORKING
     decode_errors: int = 0        # payloads that did not parse — a schema bug
     enrich_misses: int = 0        # best-effort enrichment that lost the race
+    attached:    tuple = ()       # programs that attached
+    unattached:  tuple = ()       # (program, reason) for those that did not
     last_event_ts: float = 0.0
     last_error:  str = ""
 
     @property
     def loss_ratio(self) -> float:
-        """Fraction of observed events that were lost. The CI budget is 0.0001."""
+        """Fraction of *deliverable* events that were lost. CI budget: 0.0001.
+
+        Only ``dropped`` counts. Throttled and filtered events were decisions,
+        not failures, and folding them in here would let a sensor hide a real
+        ring overflow behind an aggressive filter — the exact self-deception
+        this three-way split exists to prevent.
+        """
         total = self.emitted + self.dropped
         return (self.dropped / total) if total else 0.0
 
@@ -73,9 +83,12 @@ class CollectorHealth:
             "tier": self.tier, "running": self.running,
             "uptime_s": round(self.uptime, 1),
             "emitted": self.emitted, "dropped": self.dropped,
+            "throttled": self.throttled, "filtered": self.filtered,
             "loss_ratio": round(self.loss_ratio, 6),
             "decode_errors": self.decode_errors,
             "enrich_misses": self.enrich_misses,
+            "attached": list(self.attached),
+            "unattached": [list(x) for x in self.unattached],
             "events_per_second": round(self.emitted / self.uptime, 2)
                                  if self.uptime > 0 else 0.0,
             "last_event_ts": self.last_event_ts,
@@ -245,8 +258,8 @@ def probe(force_tier: str = "") -> CapabilityReport:
 def _tier_class(tier: str):
     if tier == "ebpf":
         try:
-            from .ebpf_linux import EbpfProcessCollector
-            return EbpfProcessCollector
+            from .ebpf_linux import EbpfCollector
+            return EbpfCollector
         except Exception:
             return None
     if tier == "procfs":

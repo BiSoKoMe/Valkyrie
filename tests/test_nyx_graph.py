@@ -9,6 +9,12 @@ and they are the reason the benchmark exists:
     clusters and silently halving every correlation built on it. Most collectors
     report only ppid, so this was the common case, not the edge case.
   * PID reuse must never merge two unrelated processes.
+  * An event with no start time must resolve to the SAME identity the graph
+    tracks. Only exec events carry a start time; file and network events from
+    the same collector do not, so leaving their identity unresolved meant every
+    rule grouping by process saw one bucket per event and the correlator gave
+    every file finding its own chain instead of joining the lineage that caused
+    it — correlation that silently never correlates.
   * Repeated relationships must aggregate, or a beaconing process exhausts memory.
 """
 
@@ -30,12 +36,12 @@ def _check(label: str, ok: bool) -> None:
 
 def main() -> int:
     from valkyrie.nyx.graph import (
-        BehaviorGraph, EDGE_CONNECTED, EDGE_RESOLVED, ENT_DOMAIN,
+        BehaviorGraph, EDGE_CONNECTED, EDGE_RENAMED, EDGE_RESOLVED, ENT_DOMAIN,
     )
     from valkyrie.nyx.pipeline import process_event
     from valkyrie.nyx.schema import (
-        EV_DNS_QUERY, EV_NET_CONNECT, EV_PROCESS_STOP, EV_PRIV_CHANGE,
-        Event, ProcessRef, process_key,
+        EV_DNS_QUERY, EV_FILE_RENAME, EV_NET_CONNECT, EV_PROCESS_STOP,
+        EV_PRIV_CHANGE, Event, ProcessRef, process_key,
     )
 
     T = 1_700_000_000.0
@@ -61,6 +67,27 @@ def main() -> int:
            g.has_ancestor(leaf, ["explorer.exe"]) is not None)
     _check("has_ancestor excludes the process itself",
            g.has_ancestor(leaf, ["whoami.exe"]) is None)
+
+    print("\n[1b] Events without a start time resolve to the tracked identity")
+    g = BehaviorGraph()
+    g.ingest(process_event(pid=900, name="locker", ts=T, host="h"))
+    tracked = process_key("h", 900, T)
+    # Exactly what the eBPF collector emits for file and network activity: the
+    # actor is identified by pid alone, because only exec carries a start time.
+    for i in range(3):
+        ev = Event(event_type=EV_FILE_RENAME, ts=T + i, host="h",
+                   actor=ProcessRef(pid=900, name="locker"),
+                   target={"path": f"/data/f{i}.locked"})
+        node = g.ingest(ev)
+        _check(f"rename {i} attributes to the tracked process",
+               node.pkey == tracked)
+        _check(f"rename {i} event now REPORTS that identity downstream",
+               ev.pkey == tracked)
+    _check("no phantom process was created", len(g) == 1)
+    _check("all three renames landed on one node",
+           len(g.process(tracked).edges(kind=EDGE_RENAMED)) == 3)
+    _check("root_of resolves for such an event",
+           g.root_of(tracked) == tracked)
 
     print("\n[2] PID reuse does not merge unrelated processes")
     g = BehaviorGraph()

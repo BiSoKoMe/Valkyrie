@@ -183,6 +183,12 @@ def _in(path: str, fragments) -> bool:
     return any(fr in p for fr in fragments)
 
 
+def _ext(path: str) -> str:
+    """Final extension of a path, lowercased ("" when there is none)."""
+    tail = _p(path).rsplit("/", 1)[-1]
+    return ("." + tail.rsplit(".", 1)[-1]) if "." in tail[1:] else ""
+
+
 def _canonical(name: str, path: str) -> bool:
     """True when this binary is running from a location it legitimately lives in."""
     exact = CANONICAL_LOCATIONS.get(name)
@@ -581,15 +587,27 @@ mass_file_rename = ThresholdRule(
     technique="T1486 — Data Encrypted for Impact",
     data_sources=(EV_FILE_RENAME,),
     fp_notes="Bulk media organisers, photo importers, build systems and archive "
-             "extraction produce large rename bursts. Extension uniformity and the "
-             "acting process separate them.",
+             "extraction produce large rename bursts. What separates them is "
+             "that they do NOT converge on a single new extension, which is why "
+             "the extension is part of the grouping key rather than a note here.",
     recommended=("Isolate the endpoint immediately",
                  "Terminate the renaming process and preserve it for analysis",
                  "Identify the earliest renamed file to scope the blast radius"),
     budget=5, labels=("ransomware",),
     match=lambda ev, g: bool(ev.target_str("path")),
     count=60, window=60.0,
-    group_by=lambda ev, g: ev.pkey,
+    # Grouped by LINEAGE and by the new extension, not by process. Two reasons,
+    # both learned from watching this fire (and not fire) on real telemetry:
+    #
+    #   * Per-process grouping misses script-driven encryption entirely. A
+    #     shell loop spawns a fresh `mv` per file, so every process has exactly
+    #     one rename and the threshold is never reached — while the machine is
+    #     being encrypted in front of it.
+    #   * Including the resulting extension in the key is the discriminator
+    #     that separates encryption from bulk file work. Ransomware renames
+    #     thousands of files to ONE new extension; a build or a media importer
+    #     produces varied names, which split across keys and never accumulate.
+    group_by=lambda ev, g: f"{g.root_of(ev.pkey)}:{_ext(ev.target_str('path'))}",
     distinct_on=lambda ev: ev.target_str("path"),
 )
 

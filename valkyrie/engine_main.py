@@ -535,17 +535,31 @@ def main() -> None:
         collector.stop()
 
         health = collector.health.to_dict()
+        if health.get("unattached"):
+            for name, why in health["unattached"]:
+                console.print(f"[yellow]program {name} did not attach: {why}"
+                              f"[/yellow]")
         console.print(f"\n[bold]{health['emitted']} events[/bold] "
-                      f"({health['events_per_second']}/s), "
-                      f"{health['dropped']} dropped "
-                      f"(loss {health['loss_ratio']}), "
+                      f"({health['events_per_second']}/s) · "
+                      f"{health['dropped']} dropped (loss {health['loss_ratio']}) · "
+                      f"{health['throttled']} throttled · "
+                      f"{health['filtered']} filtered · "
                       f"{health['decode_errors']} decode errors")
+        if health["dropped"]:
+            console.print("[red]Dropped events are a FAILURE (the ring "
+                          "overflowed); throttled and filtered are policy.[/red]")
         if health["last_error"]:
             console.print(f"[yellow]last error: {health['last_error']}[/yellow]")
 
+        from collections import Counter as _Counter
+        mix = _Counter(e.event_type for e in seen)
+        if mix:
+            console.print("  " + "  ".join(f"[cyan]{k}[/cyan]={v}"
+                                           for k, v in sorted(mix.items())))
+
         from .nyx.schema import EV_PROCESS_START
         execs = [e for e in seen if e.event_type == EV_PROCESS_START]
-        for ev in execs[-15:]:
+        for ev in execs[-12:]:
             lineage = " -> ".join(pipe.graph.ancestor_names(ev.pkey)) or ev.actor.name
             console.print(f"  [dim]{ev.actor.pid:>7}[/dim] {lineage}")
         chains = pipe.chains(min_severity="low")
