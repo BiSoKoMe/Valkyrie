@@ -28,7 +28,20 @@ ADR-0017 for how the two relate).
 | [0022](0022-windows-integration-and-ci-build.md) | Windows integration & CI build/validation pipeline | Accepted |
 | [0023](0023-desktop-application-shell.md) | Desktop application shell (SPA in a native window) | Accepted |
 | [0024](0024-bundled-chromium-ui-engine.md) | Bundle our own Chromium for the window (no WebView2) | Accepted |
-| [0023](0023-desktop-application-shell.md) | Native desktop application shell & zero-friction lifecycle | Accepted |
+
+ADRs **0025–0027** cover the **three-plane platform architecture** — the
+split into Valkyrie (sensor & enforcement), NYX (adaptive/adversarial
+intelligence) and Aegis (operations plane), the kernel-grade sensor strategy
+that replaces the userland poller, and NYX's provable privacy boundary. They
+are **Proposed**, not Accepted: no code has been written against them yet.
+The plan that sequences them is
+[`../PLATFORM_ARCHITECTURE.md`](../PLATFORM_ARCHITECTURE.md).
+
+| ADR | Title | Status |
+|-----|-------|--------|
+| [0025](0025-three-plane-platform-architecture.md) | Three-plane platform architecture (Valkyrie · NYX · Aegis) | Proposed |
+| [0026](0026-kernel-grade-sensor-strategy.md) | Kernel-grade sensor strategy (Rust, ETW/eBPF, no driver on day one) | Proposed |
+| [0027](0027-nyx-adaptive-adversarial-intelligence.md) | NYX: adaptive & adversarial intelligence with a provable egress boundary | Proposed |
 
 The end-to-end plan that sequences the deployment work (0017–0022) is in
 [`../DEPLOYMENT_ROADMAP.md`](../DEPLOYMENT_ROADMAP.md). Operational how-tos:

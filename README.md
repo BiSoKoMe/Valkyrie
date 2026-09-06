@@ -314,3 +314,33 @@ tray**), `ValkyrieCLI.exe` (`valkyrie status|scan|doctor|…`), and
 static files under `valkyrie/web/app/` rendered in a native OS webview; it
 contains no engine and talks only to the service. Developer workflow
 (`python -m valkyrie`, repo-local `data/`) is unchanged.
+
+---
+
+## 12. Where this is going — Valkyrie · NYX · Aegis
+
+Everything above describes what **exists today**: a privacy gateway with a
+network-layer detection & response console on top. The plan for what it becomes
+is **[`docs/PLATFORM_ARCHITECTURE.md`](docs/PLATFORM_ARCHITECTURE.md)** — a split
+into three separately-deployable planes:
+
+- **Valkyrie** — the sensor and enforcement plane. A Rust sensor consuming
+  ETW (Windows) and eBPF (Linux) replaces today's `psutil` poller, so
+  short-lived processes, module loads, injection and file-operation ordering
+  become visible; plus real containment (network isolation, quarantine,
+  persistence rollback). ([ADR-0026](docs/adr/0026-kernel-grade-sensor-strategy.md))
+- **NYX** — the intelligence plane, and the part with no incumbent equivalent:
+  on-device behavioural learning, **privacy-preserving collective intelligence**
+  (fleet-wide prevalence without a central data honeypot, with a tracked
+  differential-privacy budget), deception (canaries and honey credentials), and
+  continuous **detection assurance** that proves the detections still fire.
+  ([ADR-0027](docs/adr/0027-nyx-adaptive-adversarial-intelligence.md))
+- **Aegis** — the operations plane: the event lake, detection-as-code with
+  tested and signed rule packs, cross-host attack stories, multi-tenancy, and
+  automation. ([ADR-0025](docs/adr/0025-three-plane-platform-architecture.md))
+
+> **Status, honestly.** None of the above is built. The three ADRs are
+> **Proposed**, the plan document says exactly what exists today versus what does
+> not, and this README will keep saying which is which. The reason to trust this
+> project is that its documentation has never claimed a capability it did not
+> have.
