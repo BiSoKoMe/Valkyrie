@@ -58,6 +58,14 @@ valkyrie-updater = "valkyrie.apps.updater_app:main"
 [tool.setuptools.packages.find]
 include = ["valkyrie*"]
 
+# The eBPF program ships as source. A production build should also ship a
+# prebuilt exec.bpf.o beside it (see valkyrie/sensor/ebpf_linux.py:object_path)
+# so target endpoints need no compiler; the source is what makes that object
+# reproducible and auditable, which for a program that runs in the kernel is
+# not optional.
+[tool.setuptools.package-data]
+"valkyrie.sensor" = ["bpf/*.c", "bpf/*.o"]
+
 # pytest is scoped to the pytest-native deployment suite. The legacy tests under
 # tests/*.py are standalone scripts (they execute at import / call sys.exit), so
 # they are NOT pytest-collectable and keep their own runner:

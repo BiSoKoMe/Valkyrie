@@ -335,6 +335,12 @@ def main() -> None:
     parser.add_argument("--hunt", type=str, default="", metavar="HUNT",
                         help="Run a saved threat hunt by id and exit "
                              "(use --hunt list to see available hunts)")
+    parser.add_argument("--sensor-probe", action="store_true",
+                        help="Report which telemetry collector tiers this machine "
+                             "supports, and why the others are unavailable, then exit")
+    parser.add_argument("--sensor-tail", type=float, default=0.0, metavar="SECONDS",
+                        help="Collect live process telemetry for N seconds through "
+                             "the behavioral layer and print what was seen, then exit")
     parser.add_argument("--nyx-benchmark", action="store_true",
                         help="Replay the detection-quality corpus and print "
                              "precision / recall / alerts-per-endpoint-day, then exit")
@@ -477,6 +483,80 @@ def main() -> None:
         finally:
             intel.stop()
             store.stop()
+        return
+
+    # ------------------------------------------------------------------
+    # Early-exit: sensor capability / live tail
+    #
+    # --sensor-probe answers "what can this machine actually observe, and what
+    # is stopping it from observing more" — the question that must be
+    # answerable BEFORE an incident, not during one.
+    # ------------------------------------------------------------------
+    if getattr(args, "sensor_probe", False):
+        from .sensor import probe as sensor_probe
+        rep = sensor_probe()
+        console.print(rep.render())
+        if rep.degraded:
+            console.print("\n[yellow]Running a degraded tier: short-lived "
+                          "processes will be missed and lineage may be "
+                          "incomplete.[/yellow]")
+        elif not rep.selected:
+            console.print("\n[red]No collector tier is available on this "
+                          "machine — process telemetry is OFF.[/red]")
+        return
+
+    if getattr(args, "sensor_tail", 0.0) > 0:
+        import time as _time
+        from .sensor import create_collector
+        from .nyx import NyxPipeline
+
+        pipe = NyxPipeline()
+        seen: list = []
+
+        def _on_event(ev):
+            seen.append(ev)
+            pipe.feed(ev)
+
+        collector, rep = create_collector(_on_event)
+        if collector is None:
+            console.print("[red]No collector tier available:[/red]")
+            console.print(rep.render())
+            return
+        status = collector.start()
+        if not status.available:
+            console.print(f"[red]Collector failed to start:[/red] {status.reason}")
+            return
+        console.print(f"[bold]Collecting via '{rep.selected}' for "
+                      f"{args.sensor_tail:.0f}s...[/bold]")
+        try:
+            _time.sleep(args.sensor_tail)
+        except KeyboardInterrupt:
+            pass
+        collector.stop()
+
+        health = collector.health.to_dict()
+        console.print(f"\n[bold]{health['emitted']} events[/bold] "
+                      f"({health['events_per_second']}/s), "
+                      f"{health['dropped']} dropped "
+                      f"(loss {health['loss_ratio']}), "
+                      f"{health['decode_errors']} decode errors")
+        if health["last_error"]:
+            console.print(f"[yellow]last error: {health['last_error']}[/yellow]")
+
+        from .nyx.schema import EV_PROCESS_START
+        execs = [e for e in seen if e.event_type == EV_PROCESS_START]
+        for ev in execs[-15:]:
+            lineage = " -> ".join(pipe.graph.ancestor_names(ev.pkey)) or ev.actor.name
+            console.print(f"  [dim]{ev.actor.pid:>7}[/dim] {lineage}")
+        chains = pipe.chains(min_severity="low")
+        if chains:
+            console.print(f"\n[bold]{len(chains)} correlated chain(s):[/bold]")
+            for c in chains:
+                console.print(f"  [{c.severity}] {c.title}  "
+                              f"[dim]score {c.score:.2f}[/dim]")
+                console.print(f"      {c.rationale}")
+        else:
+            console.print("\n[dim]No chains reached 'low' severity.[/dim]")
         return
 
     # ------------------------------------------------------------------

@@ -43,9 +43,17 @@ from .schema import (
 # Shared vocabulary
 # ---------------------------------------------------------------------------
 
+# Vocabulary is deliberately cross-platform. The eBPF sensor runs on Linux, so
+# a Windows-only vocabulary means excellent telemetry that no rule can match —
+# the collector and the content have to cover the same platforms or neither is
+# worth having.
 SHELLS = frozenset({
+    # Windows
     "cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe",
-    "mshta.exe", "bash", "sh", "zsh", "python.exe", "python3",
+    "mshta.exe", "python.exe",
+    # Unix
+    "bash", "sh", "dash", "zsh", "ash", "ksh", "fish", "csh", "tcsh",
+    "python3", "python", "perl", "ruby", "php", "node", "pwsh",
 })
 
 # Signed system binaries routinely abused to execute attacker code. Presence is
@@ -56,6 +64,11 @@ LOLBINS = frozenset({
     "msbuild.exe", "installutil.exe", "regasm.exe", "regsvcs.exe", "wmic.exe",
     "curl.exe", "schtasks.exe", "at.exe", "sc.exe", "msiexec.exe", "forfiles.exe",
     "odbcconf.exe", "pcalua.exe", "cmstp.exe",
+    # Unix equivalents: signed, present everywhere, and the standard way to
+    # fetch, decode and execute without dropping a recognisable binary.
+    "curl", "wget", "nc", "ncat", "netcat", "socat", "base64", "xxd",
+    "openssl", "awk", "gawk", "mawk", "tclsh", "lua", "xterm", "env",
+    "busybox", "systemd-run",
 })
 
 OFFICE = frozenset({
@@ -69,9 +82,15 @@ BROWSERS = frozenset({
 })
 
 DISCOVERY_TOOLS = frozenset({
+    # Windows
     "whoami.exe", "net.exe", "net1.exe", "nltest.exe", "systeminfo.exe",
     "ipconfig.exe", "arp.exe", "route.exe", "netstat.exe", "quser.exe",
     "tasklist.exe", "dsquery.exe", "hostname.exe", "wmic.exe",
+    # Unix. Individually these are as ordinary as breathing, which is why the
+    # rule requires several DISTINCT ones from one lineage inside two minutes
+    # rather than matching any single invocation.
+    "whoami", "id", "hostname", "uname", "netstat", "ss", "arp", "route",
+    "lsof", "getent", "last", "w", "who", "groups", "domainname",
 })
 
 # User-writable, low-trust locations.
@@ -88,10 +107,33 @@ SYSTEM_BINARY_NAMES = frozenset({
     "svchost.exe", "lsass.exe", "services.exe", "csrss.exe", "winlogon.exe",
     "smss.exe", "wininit.exe", "explorer.exe", "spoolsv.exe", "taskhostw.exe",
     "dllhost.exe", "conhost.exe", "searchindexer.exe", "runtimebroker.exe",
+    # Unix daemons an implant impersonates for the same reason: they are
+    # expected in `ps` output and nobody looks twice.
+    "systemd", "sshd", "cron", "crond", "init", "kthreadd", "dbus-daemon",
+    "rsyslogd", "udevd", "systemd-journald", "kworker", "auditd",
 })
 
 # Locations only trusted, installed software should execute from.
-SYSTEM_PATHS = ("/windows/system32/", "/windows/syswow64/", "/usr/bin/", "/usr/sbin/")
+SYSTEM_PATHS = (
+    "/windows/system32/", "/windows/syswow64/", "/program files/",
+    "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/", "/usr/local/bin/",
+    "/usr/local/sbin/", "/usr/libexec/", "/usr/lib/", "/lib/", "/usr/lib64/",
+    "/system/library/",
+)
+
+# Not every system binary lives in the system directory. explorer.exe lives in
+# C:\Windows itself, and a "not in System32" rule therefore flags it on every
+# Windows machine in existence — which is how a masquerade rule becomes noise
+# nobody trusts. The exceptions are enumerable, so enumerate them.
+CANONICAL_LOCATIONS = {
+    "explorer.exe": ("/windows/explorer.exe",),
+    "smss.exe":     ("/windows/system32/smss.exe",),
+    "systemd":      ("/usr/lib/systemd/", "/lib/systemd/", "/sbin/init",
+                     "/usr/sbin/init"),
+    "init":         ("/sbin/init", "/usr/sbin/init", "/usr/lib/systemd/"),
+    "udevd":        ("/usr/lib/systemd/", "/lib/systemd/"),
+    "systemd-journald": ("/usr/lib/systemd/", "/lib/systemd/"),
+}
 
 # Credential material. Reading these is almost never legitimate for a
 # non-system process.
@@ -118,6 +160,19 @@ RUN_KEYS = (
 LATERAL_PORTS = {445, 135, 3389, 5985, 5986, 22}
 
 
+# Binaries whose *download* behaviour is itself anomalous. certutil.exe has no
+# business fetching a URL; curl does, all day, on every build machine — so the
+# ubiquitous Unix fetchers are handled separately below with a discriminator
+# that actually separates them (a bare IP rather than a hostname, which is the
+# dropper shape and almost never the package-manager shape).
+DOWNLOAD_LOLBINS = frozenset({
+    "certutil.exe", "bitsadmin.exe", "mshta.exe", "regsvr32.exe",
+    "msiexec.exe", "powershell.exe", "pwsh.exe", "cscript.exe", "wscript.exe",
+    "nc", "ncat", "netcat", "socat", "busybox",
+})
+UNIX_FETCHERS = frozenset({"curl", "wget", "curl.exe"})
+
+
 def _p(path: str) -> str:
     """Separator- and case-normalized path, so one fragment matches both OSes."""
     return (path or "").replace("\\", "/").lower()
@@ -126,6 +181,12 @@ def _p(path: str) -> str:
 def _in(path: str, fragments) -> bool:
     p = _p(path)
     return any(fr in p for fr in fragments)
+
+
+def _canonical(name: str, path: str) -> bool:
+    """True when this binary is running from a location it legitimately lives in."""
+    exact = CANONICAL_LOCATIONS.get(name)
+    return _in(path, exact) if exact else _in(path, SYSTEM_PATHS)
 
 
 def _feat(ev: Event, key: str, default=0):
@@ -239,8 +300,30 @@ masquerading_binary = SingleEventRule(
     budget=8, labels=("masquerade",),
     match=lambda ev, g: ((ev.actor.name in SYSTEM_BINARY_NAMES or ev.actor.name in LOLBINS)
                          and bool(ev.actor.path)
-                         and not _in(ev.actor.path, SYSTEM_PATHS)
+                         and not _canonical(ev.actor.name, ev.actor.path)
                          and ev.actor.signed is False and bool(ev.actor.sha256)),
+    entity_of=lambda ev: ev.actor.path,
+)
+
+system_name_wrong_location = SingleEventRule(
+    id="nyx.evasion.system_name_wrong_path",
+    title="System binary name running from a non-system directory",
+    description="A process using the name of a core system binary started from a "
+                "directory that system binaries never live in.",
+    severity="medium", confidence=0.7, stage="defense_evasion",
+    technique="T1036.005 — Masquerading: Match Legitimate Name or Location",
+    data_sources=(EV_PROCESS_START,),
+    fp_notes="Containers and minimal images place real system binaries in "
+             "unusual prefixes; portable and vendored copies of tools do the "
+             "same. Unlike the signature-based masquerade rule this one needs no "
+             "hash or signer, so it works on sensors that do not hash on exec — "
+             "at the cost of being weaker evidence, which its severity reflects.",
+    recommended=("Compare the binary against the real system copy",
+                 "Establish how the file arrived in that directory"),
+    budget=12, labels=("masquerade",),
+    match=lambda ev, g: (ev.actor.name in SYSTEM_BINARY_NAMES
+                         and bool(ev.actor.path)
+                         and not _canonical(ev.actor.name, ev.actor.path)),
     entity_of=lambda ev: ev.actor.path,
 )
 
@@ -271,14 +354,20 @@ lolbin_download = SingleEventRule(
     severity="high", confidence=0.75, stage="command_and_control",
     technique="T1105 — Ingress Tool Transfer",
     data_sources=(EV_PROCESS_START,),
-    fp_notes="certutil, curl and BITS are used by legitimate admin scripts and "
-             "software updaters. Parent process is the discriminator.",
+    fp_notes="certutil and BITS appear in legitimate admin scripts and software "
+             "updaters. curl/wget are excluded unless the destination is a bare "
+             "IP, because hostname fetches are what every build machine does all "
+             "day and matching them would drown a developer workstation.",
     recommended=("Identify the URL and the file written",
                  "Check whether the destination is a known-good software source"),
     budget=12,
-    match=lambda ev, g: (ev.actor.name in LOLBINS
-                         and bool(_feat(ev, "download_hint"))
-                         and (bool(_feat(ev, "has_url")) or bool(_feat(ev, "has_ip")))),
+    match=lambda ev, g: (
+        (ev.actor.name in DOWNLOAD_LOLBINS
+         and bool(_feat(ev, "download_hint"))
+         and (bool(_feat(ev, "has_url")) or bool(_feat(ev, "has_ip"))))
+        # curl/wget only when the destination is a bare IP: fetching from a
+        # hostname is what every package manager and CI job does.
+        or (ev.actor.name in UNIX_FETCHERS and bool(_feat(ev, "has_ip")))),
     entity_of=lambda ev: ev.actor.name,
 )
 
@@ -623,7 +712,8 @@ _TEMPLATES = [
     office_spawns_shell, browser_spawns_lolbin, exec_from_low_trust,
     # defense evasion
     encoded_script, hidden_window_script, masquerading_binary,
-    module_from_low_trust, event_log_cleared, security_tool_exclusion,
+    system_name_wrong_location, module_from_low_trust, event_log_cleared,
+    security_tool_exclusion,
     # command & control / exfiltration
     lolbin_download, rare_domain_from_script, repeated_callback, exfil_volume,
     # credential access
@@ -655,6 +745,8 @@ def coverage() -> dict:
     return out
 
 
-__all__ = ["builtin_rules", "coverage", "BROWSERS", "DISCOVERY_TOOLS",
+__all__ = ["builtin_rules", "coverage", "BROWSERS", "CANONICAL_LOCATIONS",
+           "DISCOVERY_TOOLS",
+           "DOWNLOAD_LOLBINS", "UNIX_FETCHERS",
            "LOLBINS", "LOW_TRUST_PATHS", "OFFICE", "SHELLS",
            "SYSTEM_BINARY_NAMES"]
