@@ -335,6 +335,12 @@ def main() -> None:
     parser.add_argument("--hunt", type=str, default="", metavar="HUNT",
                         help="Run a saved threat hunt by id and exit "
                              "(use --hunt list to see available hunts)")
+    parser.add_argument("--nyx-benchmark", action="store_true",
+                        help="Replay the detection-quality corpus and print "
+                             "precision / recall / alerts-per-endpoint-day, then exit")
+    parser.add_argument("--nyx-coverage", action="store_true",
+                        help="Print NYX's ATT&CK tactic coverage, generated from "
+                             "rule metadata, then exit")
     parser.add_argument("--download-lists", action="store_true",
                         help="Opt in to downloading external blocklist/IP feeds "
                              "(default: built-in seed list + learned intelligence, no downloads)")
@@ -471,6 +477,48 @@ def main() -> None:
         finally:
             intel.stop()
             store.stop()
+        return
+
+    # ------------------------------------------------------------------
+    # Early-exit: NYX detection quality / coverage
+    #
+    # Both are pure, offline and store-free: they replay a synthetic corpus
+    # through the behavioral layer. They exist as first-class commands rather
+    # than test-only helpers because "how good is the detection, and what does
+    # it not cover" are questions an operator must be able to ask of the
+    # shipped build, not just of the source tree.
+    # ------------------------------------------------------------------
+    if getattr(args, "nyx_benchmark", False):
+        from .nyx.quality import default_corpus, evaluate
+        corpus = default_corpus()
+        console.print(f"[bold]NYX detection-quality benchmark[/bold] "
+                      f"({len(corpus)} scenarios)\n")
+        for threshold in ("low", "medium", "high"):
+            rep = evaluate(corpus, threshold=threshold)
+            colour = "green" if rep.false_positives == 0 else "yellow"
+            console.print(f"[{colour}]{rep.render()}[/{colour}]\n")
+        console.print("[dim]The corpus is synthetic: these false-positive numbers "
+                      "are a floor, not a forecast. Recorded real workloads "
+                      "replace it via Corpus.from_events.[/dim]")
+        return
+
+    if getattr(args, "nyx_coverage", False):
+        from .nyx.content import coverage
+        from .nyx.rules import STAGES
+        cov = coverage()
+        total = sum(len(v) for v in cov.values())
+        covered = sum(1 for s_ in STAGES if cov.get(s_))
+        console.print(f"[bold]NYX ATT&CK coverage[/bold] — {total} rules across "
+                      f"{covered}/{len(STAGES)} tactics\n")
+        for stage in STAGES:
+            entries = cov.get(stage) or []
+            if not entries:
+                console.print(f"  [red]{stage:22s} no coverage[/red]")
+                continue
+            console.print(f"  [cyan]{stage:22s}[/cyan] {len(entries)} rule(s)")
+            for e in entries:
+                flag = "" if e["enabled"] else " [dim](disabled)[/dim]"
+                console.print(f"      {e['severity']:8s} {e['technique']}{flag}")
         return
 
     # ------------------------------------------------------------------
